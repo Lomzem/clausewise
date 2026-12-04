@@ -299,7 +299,7 @@ resigned.
   },
   {
     id: 'coordinate-and-after-comma-only',
-    tier: 'tracked',
+    tier: 'must',
     text: 'I came and I left. The lights went out, and the room fell silent.',
     expected: layout`
 I came and I left.
@@ -309,7 +309,7 @@ and the room fell silent.
   },
   {
     id: 'coordinate-but',
-    tier: 'tracked',
+    tier: 'must',
     text: 'I called him twice, but he never answered.',
     expected: layout`
 I called him twice,
@@ -318,7 +318,7 @@ but he never answered.
   },
   {
     id: 'coordinate-semicolon-however',
-    tier: 'tracked',
+    tier: 'must',
     text: 'The plan was simple; however, nobody followed it.',
     expected: layout`
 The plan was simple;
@@ -327,7 +327,7 @@ however, nobody followed it.
   },
   {
     id: 'coordinate-semicolon',
-    tier: 'tracked',
+    tier: 'must',
     text: 'Some guests stayed; others left early.',
     expected: layout`
 Some guests stayed;
@@ -346,7 +346,7 @@ and he conquered.
   },
   {
     id: 'list-of-bare-nouns',
-    tier: 'tracked',
+    tier: 'must',
     text: 'We bought apples, pears, and plums at the market.',
     expected: layout`
 We bought apples, pears, and plums at the market.
@@ -354,7 +354,7 @@ We bought apples, pears, and plums at the market.
   },
   {
     id: 'list-of-noun-phrases-is-not-apposition',
-    tier: 'tracked',
+    tier: 'must',
     text: 'She packed a map, a lamp, and a knife.',
     expected: layout`
 She packed a map, a lamp, and a knife.
@@ -431,7 +431,7 @@ attracts many visitors.
   },
   {
     id: 'quotation-with-attribution',
-    tier: 'tracked',
+    tier: 'must',
     text: '"I am tired," she said, "and I want to go home."',
     expected: layout`
 "I am tired," she said,

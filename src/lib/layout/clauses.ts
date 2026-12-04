@@ -50,7 +50,8 @@ type Opening =
   | 'subordinate'
   | 'subordinateBeforeClause'
   | 'relative'
-  | 'relativeThat';
+  | 'relativeThat'
+  | 'coordinator';
 
 type Marker = { readonly phrase: readonly string[]; readonly opening: Opening };
 
@@ -67,7 +68,8 @@ const markers: readonly Marker[] = [
   ),
   ...phrases('subordinateBeforeClause', 'since, after, before, until'),
   ...phrases('relative', 'who, whom, whose, which'),
-  ...phrases('relativeThat', 'that')
+  ...phrases('relativeThat', 'that'),
+  ...phrases('coordinator', 'and, but, or, nor, yet, so')
 ];
 
 type ThatReading = 'relative' | 'complementizer' | 'determiner' | 'pronoun';
@@ -136,7 +138,7 @@ export const analyzeSentence = (tokens: Tokens): SentenceAnalysis => {
     { kind: 'base', depth: 0, openedAt: 0, lastVerb: undefined }
   ];
   const starts = new Map<number, Depth>([[0, 0]]);
-  const clauseStart = 0;
+  let clauseStart = 0;
   let resume = false;
 
   const top = (): Frame => stack[stack.length - 1]!;
@@ -266,6 +268,23 @@ export const analyzeSentence = (tokens: Tokens): SentenceAnalysis => {
       const reading = readThat(tokens, at);
       roles[at] = thatRoles[reading];
       return reading === 'relative' && openRelative(at, at);
+    },
+    coordinator: (at) => {
+      let before = at - 1;
+      while (isOpeningPunctuation(tokens, before)) before -= 1;
+      const separator = tokens[before]?.text;
+      if (separator !== ',' && separator !== ';') return false;
+      const nextMarker = matchMarker(at + 1)?.opening;
+      if (
+        !startsClause(tokens, at + 1) &&
+        nextMarker !== 'subordinate' &&
+        nextMarker !== 'subordinateBeforeClause' &&
+        nextMarker !== 'relative'
+      )
+        return false;
+      startLine(at, top().depth);
+      top().lastVerb = undefined;
+      return true;
     }
   };
 
@@ -283,6 +302,17 @@ export const analyzeSentence = (tokens: Tokens): SentenceAnalysis => {
     if (text === ',') {
       if (popWhile((frame) => frameBehavior[frame.kind].closesOnComma))
         resume = true;
+      else if (
+        top().lastVerb !== undefined &&
+        tokens[at + 1]?.kind !== 'punctuation' &&
+        startsClause(tokens, at + 1)
+      )
+        startLine(at + 1, top().depth);
+    } else if (text === ';') {
+      popWhile((frame) => !frameBehavior[frame.kind].bracket);
+      top().lastVerb = undefined;
+      resume = true;
+      clauseStart = at + 1;
     }
   };
 
