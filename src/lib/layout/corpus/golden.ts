@@ -552,6 +552,14 @@ She packed her books, her pens and her pencils, then left.
 `
   },
   {
+    id: 'longer-list-after-a-verb-is-not-an-appositive',
+    tier: 'must',
+    text: 'She packed her books, her notes, her pens and her pencils, then left.',
+    expected: layout`
+She packed her books, her notes, her pens and her pencils, then left.
+`
+  },
+  {
     id: 'appositive-with-and-before-a-predicate',
     tier: 'must',
     text: 'My sister, a doctor and a nurse, moved.',
