@@ -34,4 +34,4 @@ WebKit needs Ubuntu libraries. On any other host, run `bun run verify:container`
 - `scripts/icons.ts` draws every PNG in `static/icons/`. Edit the script and run `bun run icons`; the PNGs are never hand-edited.
 - `worker/` type-checks with `worker/tsconfig.json` against `@cloudflare/workers-types`. The root `tsconfig.json` includes only its tests, so svelte-check also checks the code they import under Bun types. Keep `worker/src` on standard Fetch APIs so both pass.
 - Worker tests route `*.example` hosts to a local `Bun.serve` by replacing `globalThis.fetch`, and reject every other upstream. The production policy has no override; the only test parameter is the timeout of `handle`.
-- Run the Worker locally with `bunx wrangler dev --config worker/wrangler.jsonc`.
+- Run wrangler from `worker/`, for example `cd worker && bunx wrangler dev`. Wrangler resolves the `tsconfig` in `worker/wrangler.jsonc` against the shell directory but esbuild resolves it against `worker/`, so a run from the root fails to build.

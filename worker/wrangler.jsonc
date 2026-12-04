@@ -2,6 +2,7 @@
   "$schema": "../node_modules/wrangler/config-schema.json",
   "name": "clausewise-fetch",
   "main": "src/index.ts",
+  "tsconfig": "tsconfig.json",
   "compatibility_date": "2026-12-01",
   "compatibility_flags": ["global_fetch_strictly_public"],
   "workers_dev": true,
