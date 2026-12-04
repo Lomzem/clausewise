@@ -19,3 +19,15 @@ test.each(['ftp://example.com/file', 'javascript:alert(1)', 'not a link', ''])(
     expect(parseLink(input)).toBeUndefined();
   }
 );
+
+test('adds https to a bare host with a port', () => {
+  expect(parseLink('example.com:8080/post?id=2')?.href).toBe(
+    'https://example.com:8080/post?id=2'
+  );
+});
+
+test('accepts an IPv6 host', () => {
+  expect(parseLink('http://[2001:db8::1]:3000/article')?.href).toBe(
+    'http://[2001:db8::1]:3000/article'
+  );
+});
