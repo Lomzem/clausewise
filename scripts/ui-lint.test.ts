@@ -1,8 +1,9 @@
 import { expect, test } from 'bun:test';
 import { readFileSync } from 'node:fs';
+import { fileURLToPath } from 'node:url';
 import { ESLint } from 'eslint';
 
-const root = new URL('..', import.meta.url).pathname;
+const root = fileURLToPath(new URL('..', import.meta.url));
 const eslint = new ESLint({ cwd: root });
 
 const lintAsAppMarkup = async (fixture: string) => {
@@ -22,7 +23,8 @@ test.each([
   'bordered-tag.svelte',
   'count-badge.svelte',
   'medium-tag.svelte',
-  'nested-count-badge.svelte'
+  'nested-count-badge.svelte',
+  'chip-class.svelte'
 ])('flags %s as a badge or pill', async (fixture) => {
   const pillErrors = (await lintAsAppMarkup(fixture)).filter((message) =>
     message.startsWith('No badges or pills.')
@@ -30,9 +32,10 @@ test.each([
   expect(pillErrors).not.toEqual([]);
 });
 
-test.each(['icon-button.svelte', 'sized-icon-button.svelte'])(
-  'allows %s, a round icon button with no text',
-  async (fixture) => {
-    expect(await lintAsAppMarkup(fixture)).toEqual([]);
-  }
-);
+test.each([
+  'icon-button.svelte',
+  'sized-icon-button.svelte',
+  'chip-text.svelte'
+])('allows %s, which has no badge or pill', async (fixture) => {
+  expect(await lintAsAppMarkup(fixture)).toEqual([]);
+});

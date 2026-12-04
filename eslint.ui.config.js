@@ -2,7 +2,9 @@ import { plugin as shadcn } from '@shadcn/lint';
 import { defineConfig } from 'eslint/config';
 
 const PADDING = String.raw`(?=.*\bp[xytbse]?-)`;
-const PILL = String.raw`/(?=.*\brounded-full\b)${PADDING}|(?=.*\brounded\b(?!-none))${PADDING}(?=.*\btext-(xs|sm|\[))|\b(badge|pill|chip)s?\b/`;
+const PILL_SHAPE = String.raw`(?=.*\brounded-full\b)${PADDING}|(?=.*\brounded\b(?!-none))${PADDING}(?=.*\btext-(xs|sm|\[))`;
+const PILL = `/${PILL_SHAPE}/`;
+const PILL_CLASS = `/${PILL_SHAPE}|\\b(badge|pill|chip)s?\\b/`;
 const ROUND_CLASS = String.raw`> SvelteStartTag > SvelteAttribute[key.name="class"] > SvelteLiteral[value=/\brounded-full\b/]`;
 const NO_PILLS =
   'No badges or pills. Show the value as plain text where it belongs, or use a Button or Toggle for an action.';
@@ -31,7 +33,10 @@ export default defineConfig({
     ],
     'no-restricted-syntax': [
       'error',
-      { selector: `SvelteLiteral[value=${PILL}]`, message: NO_PILLS },
+      {
+        selector: `SvelteAttribute[key.name="class"] > SvelteLiteral[value=${PILL_CLASS}]`,
+        message: NO_PILLS
+      },
       { selector: `Literal[value=${PILL}]`, message: NO_PILLS },
       { selector: `TemplateElement[value.raw=${PILL}]`, message: NO_PILLS },
       {
