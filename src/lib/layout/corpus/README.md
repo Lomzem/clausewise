@@ -1,6 +1,6 @@
 # Golden layout corpus
 
-`golden.ts` holds sentences with hand-written expected layouts. Each expected layout was written from the rules below, before the engine produced output for it, and it states the correct reading of the sentence, not what the engine happens to do. `must` entries have to match exactly in the fast lane. `tracked` entries count toward the exact-match rate that `bun run layout:report` prints.
+`golden.ts` holds sentences with hand-written expected layouts. Each expected layout was written from the rules below, before the engine produced output for it, and it states the correct reading of the sentence, not what the engine happens to do. `must` entries have to match exactly in the fast lane. `tracked` entries count toward the exact-match rate that `bun run layout:report` prints. The fast lane also fails when fewer entries match than `matchedAtLeast` in `golden.test.ts`; raise it when a fix makes more entries match.
 
 An expected layout shows one line per row, indented two spaces per depth level. A line keeps the spacing of the source text.
 
