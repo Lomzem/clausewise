@@ -27,7 +27,7 @@
     Removed,
     Saved
   } from '#lib/library/library.js';
-  import type { Anchor } from '#lib/reader/anchor.js';
+  import { readShare, type Anchor } from '#lib/reader/anchor.js';
   import Reader from '#lib/reader/reader.svelte';
 
   type Entry = 'choose' | 'text' | 'link';
@@ -61,8 +61,12 @@
   let savedList = $state<HTMLUListElement | null>(null);
   let attempt = $state(0);
   let editing = $state(false);
-  let chosen = $state<readonly DocKey[]>([]);
-  const allChosen = $derived(chosen.length === listed.length);
+  let chosen = $state<readonly string[]>([]);
+  const picked = $derived(listed.filter(({ id }) => chosen.includes(id)));
+  const allChosen = $derived(picked.length === listed.length);
+  const editingNow = $derived(editing && listed.length > 0);
+  let editButton = $state<HTMLButtonElement | null>(null);
+  let selectButton = $state<HTMLButtonElement | null>(null);
 
   const pendingTitle = (source: Source) => {
     switch (source.kind) {
@@ -222,26 +226,20 @@
     void refreshList();
   };
 
-  const progress = (doc: Doc, { index }: Anchor) => {
-    const total = doc.sections.reduce(
-      (count, section) => count + section.paragraphs.length,
-      0
-    );
-    return total === 0 ? 0 : Math.min(1, index / total);
-  };
-
   const percent = (read: number) => `${String(Math.floor(read * 100))}%`;
 
   const savePlace =
     ({ entry: { key, id }, doc }: Saved) =>
     async (place: Anchor) =>
       (await fromLibrary((library) =>
-        library.savePlace(key, id, place, progress(doc, place))
+        library.savePlace(key, id, place, readShare(doc, place))
       )) ?? false;
 
-  const focusHome = async () => {
+  const focusHome = async (key?: DocKey) => {
     await tick();
-    (savedList?.querySelector('button') ?? pasteButton)?.focus();
+    const rows = [...(savedList?.querySelectorAll('li') ?? [])];
+    const row = rows.find((item) => item.dataset.key === key) ?? rows[0];
+    (row?.querySelector('button') ?? pasteButton)?.focus();
   };
 
   const toastActions = () =>
@@ -295,7 +293,7 @@
         byKeyboard
       );
     await refreshList();
-    if (byKeyboard) await focusHome();
+    if (byKeyboard) await focusHome(removed[0]?.saved.entry.key);
   };
 
   const removedMessage = (removed: readonly Removed[]) =>
@@ -311,33 +309,31 @@
     attempt++;
     view = { kind: 'form' };
     const removed = await fromLibrary((library) => library.remove(leaving));
-    if (removed !== undefined && removed.length > 0)
-      return offerRestore(
-        toast,
-        removedMessage(removed),
-        'Undo',
-        removed,
-        byKeyboard
-      );
+    if (removed !== undefined && removed.length > 0) {
+      offerRestore(toast, removedMessage(removed), 'Undo', removed, byKeyboard);
+      return refreshList();
+    }
     if (removed === undefined) toast.error(UNREMOVABLE);
     await refreshList();
     if (byKeyboard) await focusHome();
   };
 
-  const startEditing = () => {
+  const startEditing = async () => {
     editing = true;
     chosen = [];
+    await tick();
+    selectButton?.focus();
   };
 
-  const stopEditing = () => {
+  const stopEditing = async () => {
     editing = false;
     chosen = [];
+    await tick();
+    editButton?.focus();
   };
 
-  const pick = (key: DocKey, picked: boolean) => {
-    chosen = picked
-      ? [...chosen, key]
-      : chosen.filter((other) => other !== key);
+  const pick = (id: string, checked: boolean) => {
+    chosen = checked ? [...chosen, id] : chosen.filter((other) => other !== id);
   };
 
   const choose = (next: Entry) => {
@@ -387,7 +383,7 @@
 
 {#if view.kind === 'form'}
   <main class="mx-auto flex min-h-svh max-w-prose flex-col gap-4 p-6">
-    {#if !editing}
+    {#if !editingNow}
       <div class="flex flex-col gap-2">
         <input
           bind:this={fileInput}
@@ -509,47 +505,50 @@
         <div
           class={[
             'flex items-center gap-2',
-            editing ? 'justify-between' : 'justify-end'
+            editingNow ? 'justify-between' : 'justify-end'
           ]}
         >
-          {#if editing}
+          {#if editingNow}
             <Button
+              bind:ref={selectButton}
               variant="ghost"
               size="lg"
               onclick={() =>
-                (chosen = allChosen ? [] : listed.map(({ key }) => key))}
+                (chosen = allChosen ? [] : listed.map(({ id }) => id))}
               >{allChosen ? 'Select none' : 'Select all'}</Button
             >
             <div class="flex gap-2">
-              {#if chosen.length > 0}
+              {#if picked.length > 0}
                 <Button
                   variant="destructive"
                   size="lg"
-                  onclick={(event) =>
-                    void remove(
-                      listed.filter(({ key }) => chosen.includes(key)),
-                      event.detail === 0
-                    )}>Remove {chosen.length}</Button
+                  onclick={(event) => void remove(picked, event.detail === 0)}
+                  >Remove {picked.length}</Button
                 >
               {/if}
-              <Button variant="ghost" size="lg" onclick={stopEditing}
-                >Done</Button
+              <Button
+                variant="ghost"
+                size="lg"
+                onclick={() => void stopEditing()}>Done</Button
               >
             </div>
           {:else}
-            <Button variant="ghost" size="lg" onclick={startEditing}
-              >Edit</Button
+            <Button
+              bind:ref={editButton}
+              variant="ghost"
+              size="lg"
+              onclick={() => void startEditing()}>Edit</Button
             >
           {/if}
         </div>
         <ul bind:this={savedList} class="flex flex-col">
           {#each listed as listing (listing.key)}
-            <li class="grid">
-              {#if editing}
+            <li class="grid" data-key={listing.key}>
+              {#if editingNow}
                 <label class="flex min-h-11 items-center gap-3 px-2.5">
                   <Checkbox
-                    checked={chosen.includes(listing.key)}
-                    onCheckedChange={(picked) => pick(listing.key, picked)}
+                    checked={chosen.includes(listing.id)}
+                    onCheckedChange={(checked) => pick(listing.id, checked)}
                   />
                   <span class="line-clamp-2 leading-tight wrap-break-word"
                     >{listing.title}</span
