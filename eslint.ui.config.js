@@ -2,7 +2,7 @@ import { plugin as shadcn } from '@shadcn/lint';
 import { defineConfig } from 'eslint/config';
 
 const PADDING = String.raw`(?=.*\bp[xytbse]?-)`;
-const PILL = String.raw`/(?=.*\brounded-full\b)${PADDING}|(?=.*\brounded\b(?!-none))${PADDING}(?=.*\btext-(xs|\[))|\b(badge|pill|chip)s?\b/`;
+const PILL = String.raw`/(?=.*\brounded-full\b)${PADDING}|(?=.*\brounded\b(?!-none))${PADDING}(?=.*\btext-(xs|sm|\[))|\b(badge|pill|chip)s?\b/`;
 const ROUND_CLASS = String.raw`> SvelteStartTag > SvelteAttribute[key.name="class"] > SvelteLiteral[value=/\brounded-full\b/]`;
 const NO_PILLS =
   'No badges or pills. Show the value as plain text where it belongs, or use a Button or Toggle for an action.';
@@ -39,7 +39,7 @@ export default defineConfig({
         message: NO_PILLS
       },
       {
-        selector: `SvelteElement:has(> SvelteMustacheTag) ${ROUND_CLASS}`,
+        selector: `SvelteElement:has(SvelteMustacheTag) ${ROUND_CLASS}`,
         message: NO_PILLS
       }
     ]

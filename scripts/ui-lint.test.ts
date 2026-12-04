@@ -20,7 +20,9 @@ test.each([
   'padded-pill.svelte',
   'small-tag.svelte',
   'bordered-tag.svelte',
-  'count-badge.svelte'
+  'count-badge.svelte',
+  'medium-tag.svelte',
+  'nested-count-badge.svelte'
 ])('flags %s as a badge or pill', async (fixture) => {
   const pillErrors = (await lintAsAppMarkup(fixture)).filter((message) =>
     message.startsWith('No badges or pills.')
