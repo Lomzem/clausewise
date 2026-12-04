@@ -17,32 +17,35 @@ const paragraphs = chapter
   .split(/\n\s*\n/u)
   .filter((paragraph) => paragraph.trim() !== '');
 
-const paragraphsTotaling = (characters: number): string[] => {
-  const chosen: string[] = [];
-  let total = 0;
-  while (total < characters) {
-    for (const paragraph of paragraphs) {
-      chosen.push(paragraph);
-      total += paragraph.length;
-      if (total >= characters) break;
-    }
-  }
-  return chosen;
+type SpeedRun = {
+  readonly characters: number;
+  readonly paragraphs: number;
+  readonly milliseconds: number;
+};
+
+const coldRun = (): SpeedRun => {
+  const run = Bun.spawnSync([
+    process.execPath,
+    new URL('../../../scripts/layout-speed.ts', import.meta.url).pathname
+  ]);
+  if (!run.success) throw new Error(run.stderr.toString());
+  return JSON.parse(run.stdout.toString()) as SpeedRun;
 };
 
 const fuzzRuns = 20_000;
 
 describe('layout engine, comprehensive lane', () => {
   it('lays out a 100,000-character chapter in under 500 ms on first use', () => {
-    const book = paragraphsTotaling(100_000);
-    const started = performance.now();
-    for (const paragraph of book) layoutParagraph(paragraph, { maxChars: 40 });
-    const elapsed = performance.now() - started;
+    const runs = [coldRun(), coldRun(), coldRun()];
+    const times = runs.map((run) => run.milliseconds).sort((a, b) => a - b);
+    const median = times[1]!;
     console.info(
-      `laid out ${book.join('').length} characters in ${book.length} paragraphs in ${elapsed.toFixed(0)} ms`
+      `laid out ${runs[0]!.characters} characters in ${runs[0]!.paragraphs} paragraphs, ` +
+        `3 fresh processes: median ${median.toFixed(0)} ms ` +
+        `(${times.map((time) => time.toFixed(0)).join(', ')})`
     );
-    expect(elapsed).toBeLessThan(500);
-  });
+    expect(median).toBeLessThan(500);
+  }, 30_000);
 
   it('keeps every character of the public-domain chapter', () => {
     for (const paragraph of paragraphs) {

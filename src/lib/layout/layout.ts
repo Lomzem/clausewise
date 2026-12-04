@@ -1,6 +1,6 @@
 import { analyzeSentence } from './clauses.ts';
 import { splitSentences } from './sentences.ts';
-import { tagTokens, type TaggedToken } from './tag.ts';
+import { tagSentences, type TaggedToken } from './tag.ts';
 import { normalizeWhitespace, tokenize } from './tokenize.ts';
 import type { LayoutOptions, Line, Role, Token } from './types.ts';
 import { wrapSpan } from './wrap.ts';
@@ -34,13 +34,21 @@ const layoutSentence = (
     }));
 };
 
-export const layoutParagraph = (
-  text: string,
+export const layoutParagraphs = (
+  texts: readonly string[],
   { maxChars }: LayoutOptions
-): readonly Line[] => {
-  const normalized = normalizeWhitespace(text);
-  const tokens = tagTokens(normalized, tokenize(normalized));
-  return splitSentences(tokens).flatMap((sentence) =>
-    layoutSentence(sentence, maxChars)
+): readonly (readonly Line[])[] => {
+  const paragraphs = texts.map((text) =>
+    splitSentences(tokenize(normalizeWhitespace(text)))
+  );
+  const tagged = tagSentences(paragraphs.flat());
+  let next = 0;
+  return paragraphs.map((sentences) =>
+    sentences.flatMap(() => layoutSentence(tagged[next++]!, maxChars))
   );
 };
+
+export const layoutParagraph = (
+  text: string,
+  options: LayoutOptions
+): readonly Line[] => layoutParagraphs([text], options)[0]!;

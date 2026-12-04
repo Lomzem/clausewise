@@ -9,7 +9,7 @@ import {
   paragraphArbitrary,
   rebuild
 } from './fuzz.ts';
-import { layoutParagraph } from './index.ts';
+import { layoutParagraph, layoutParagraphs } from './index.ts';
 
 describe('layoutParagraph is lossless', () => {
   for (const entry of golden) {
@@ -33,6 +33,13 @@ describe('layoutParagraph is lossless', () => {
         }
       }),
       { seed: fuzzSeed, numRuns: 300 }
+    );
+  });
+
+  it('lays out a batch of paragraphs as it lays out each one alone', () => {
+    const texts = golden.map((entry) => entry.text);
+    expect(layoutParagraphs(texts, { maxChars: 40 })).toEqual(
+      texts.map((text) => layoutParagraph(text, { maxChars: 40 }))
     );
   });
 
