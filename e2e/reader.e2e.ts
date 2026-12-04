@@ -701,6 +701,31 @@ test('the settings sheet changes type live, keeps the reading place, and remembe
   );
 });
 
+test('a font that finishes loading after it is chosen keeps the first visible text', async ({
+  page
+}) => {
+  let release = () => {};
+  const loaded = new Promise<void>((resolve) => (release = resolve));
+  await page.route('**/*literata*.woff2', async (route) => {
+    await loaded;
+    await route.continue();
+  });
+  await openText(page, 'chapter.txt', CHAPTER);
+  await laidOut(page);
+  await settled(page);
+  await scrollIntoLongParagraph(page);
+  const sheet = await openSettings(page);
+  await sheet.getByRole('radio', { name: 'Literata' }).click();
+  await sheet.getByRole('button', { name: 'Close' }).click();
+  await expect(sheet).toHaveCount(0);
+  await settled(page);
+  const place = await firstVisibleCharacter(page);
+  release();
+  await page.evaluate(() => document.fonts.ready);
+  await settled(page);
+  await expectSamePlace(page, place, 'font loaded late');
+});
+
 test('Reset appears once a setting changes, restores every default, and Undo brings the choices back', async ({
   page
 }) => {
@@ -756,8 +781,15 @@ test('Reset appears once a setting changes, restores every default, and Undo bri
   expect(await shown()).toEqual(chosen);
   await expect(undo).toHaveCount(0);
   await expect(reset).toBeVisible();
+  await sheet.getByRole('button', { name: 'Close' }).click();
+  await openText(page, 'rain.txt', SHORT);
+  expect(await shown()).toEqual(chosen);
 
-  await reset.click();
+  await (
+    await openSettings(page)
+  )
+    .getByRole('button', { name: 'Reset' })
+    .click();
   await sheet.getByRole('button', { name: 'Close' }).click();
   await openText(page, 'rain.txt', SHORT);
   expect(await shown()).toEqual(defaults);

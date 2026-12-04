@@ -90,7 +90,10 @@ const TEXT_ON_SURFACE = [
   ['primary-foreground', 'primary'],
   ['secondary-foreground', 'secondary'],
   ['accent-foreground', 'accent'],
-  ['selected-foreground', 'selected']
+  ['selected-foreground', 'selected'],
+  ['sidebar-foreground', 'sidebar'],
+  ['sidebar-primary-foreground', 'sidebar-primary'],
+  ['sidebar-accent-foreground', 'sidebar-accent']
 ] as const;
 
 test.each([

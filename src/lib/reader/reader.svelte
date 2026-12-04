@@ -71,7 +71,7 @@
 
   type Place = Anchor & {
     readonly top: number;
-    readonly width: number;
+    readonly measure: string;
   };
 
   type Characters = {
@@ -130,14 +130,17 @@
     return range.getBoundingClientRect();
   };
 
-  const contentWidth = () => contentBox?.getBoundingClientRect().width;
+  const measureNow = () =>
+    contentBox === null || probe === null
+      ? undefined
+      : `${contentBox.getBoundingClientRect().width} ${probe.getBoundingClientRect().width}`;
 
   const capture = (): Place | undefined => {
     const line = readingLine();
     const index = firstEndingBelow(line);
     const paragraph = paragraphs[index];
-    const width = contentWidth();
-    if (paragraph === undefined || width === undefined) return undefined;
+    const measure = measureNow();
+    if (paragraph === undefined || measure === undefined) return undefined;
     const all = characters(index, paragraph);
     let low = 0;
     let high = Math.max(0, all.offsets.length - 1);
@@ -150,7 +153,7 @@
       index,
       offset: low,
       top: characterBox(paragraph, all, low).top,
-      width
+      measure
     };
   };
 
@@ -173,11 +176,11 @@
   };
 
   const placeBeforeReflow = () =>
-    place !== undefined && place.width !== contentWidth() ? place : capture();
+    place !== undefined && place.measure !== measureNow() ? place : capture();
 
   const holdOpening = (at: Anchor | 'top') => {
     if (at === 'top') scrollTo(0, 0);
-    else restore({ ...at, top: readingLine(), width: 0 });
+    else restore({ ...at, top: readingLine(), measure: '' });
     ownScroll = scrollY;
   };
 
@@ -215,7 +218,7 @@
     if (opening !== undefined || remembering !== 0) return;
     remembering = requestAnimationFrame(() => {
       remembering = 0;
-      if (place === undefined || place.width === contentWidth())
+      if (place === undefined || place.measure === measureNow())
         place = capture();
       if (place !== undefined) saver.note(place);
     });
