@@ -11,7 +11,7 @@
     "noUncheckedIndexedAccess": true,
     "noImplicitOverride": true,
     "moduleResolution": "bundler",
-    "types": ["$app/types", "node"],
+    "types": ["$app/types", "node", "bun"],
     "plugins": [{ "name": "@effect/language-service" }]
   },
   "include": ["src", "e2e", "scripts", "*.ts", "*.js"],
