@@ -1,3 +1,5 @@
+import type { Doc } from '#lib/document.js';
+
 export type Anchor = { readonly index: number; readonly offset: number };
 
 const isCount = (value: unknown): value is number =>
@@ -40,4 +42,18 @@ export const anchorSaver = (
   };
 
   return { note, flush };
+};
+
+export const shareOf = ({ sections }: Doc) => {
+  const before = [0];
+  for (const { paragraphs } of sections)
+    for (const paragraph of paragraphs)
+      before.push(before.at(-1)! + paragraph.replace(/\s/g, '').length);
+  const total = before.at(-1)!;
+  return ({ index, offset }: Anchor): number => {
+    if (total === 0) return 0;
+    const start = before[Math.min(index, before.length - 1)]!;
+    const end = before[Math.min(index + 1, before.length - 1)]!;
+    return Math.min(1, (start + Math.min(offset, end - start)) / total);
+  };
 };

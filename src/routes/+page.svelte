@@ -8,6 +8,7 @@
   import { resolve } from '$app/paths';
   import { page } from '$app/state';
   import { Button } from '#lib/components/ui/button/index.js';
+  import { Checkbox } from '#lib/components/ui/checkbox/index.js';
   import { Input } from '#lib/components/ui/input/index.js';
   import { Textarea } from '#lib/components/ui/textarea/index.js';
   import type { Doc, Source } from '#lib/document.js';
@@ -26,7 +27,7 @@
     Removed,
     Saved
   } from '#lib/library/library.js';
-  import type { Anchor } from '#lib/reader/anchor.js';
+  import { shareOf, type Anchor } from '#lib/reader/anchor.js';
   import Reader from '#lib/reader/reader.svelte';
 
   type Entry = 'choose' | 'text' | 'link';
@@ -59,6 +60,13 @@
   let pasteButton = $state<HTMLButtonElement | null>(null);
   let savedList = $state<HTMLUListElement | null>(null);
   let attempt = $state(0);
+  let editing = $state(false);
+  let chosen = $state<readonly string[]>([]);
+  const picked = $derived(listed.filter(({ id }) => chosen.includes(id)));
+  const allChosen = $derived(picked.length === listed.length);
+  const editingNow = $derived(editing && listed.length > 0);
+  let editButton = $state<HTMLButtonElement | null>(null);
+  let selectButton = $state<HTMLButtonElement | null>(null);
 
   const pendingTitle = (source: Source) => {
     switch (source.kind) {
@@ -87,6 +95,7 @@
 
   const refreshList = async () => {
     listed = (await fromLibrary((library) => library.list)) ?? listed;
+    if (listed.length === 0) editing = false;
   };
 
   const keyOf = async (source: Source) => {
@@ -218,15 +227,21 @@
     void refreshList();
   };
 
-  const savePlace =
-    ({ key, id }: Listing) =>
-    async (place: Anchor) =>
-      (await fromLibrary((library) => library.savePlace(key, id, place))) ??
-      false;
+  const percent = (read: number) => `${String(Math.floor(read * 100))}%`;
 
-  const focusHome = async () => {
+  const savePlace = ({ entry: { key, id }, doc }: Saved) => {
+    const share = shareOf(doc);
+    return async (place: Anchor) =>
+      (await fromLibrary((library) =>
+        library.savePlace(key, id, place, share(place))
+      )) ?? false;
+  };
+
+  const focusHome = async (key?: DocKey) => {
     await tick();
-    (savedList?.querySelector('button') ?? pasteButton)?.focus();
+    const rows = [...(savedList?.querySelectorAll('li') ?? [])];
+    const row = rows.find((item) => item.dataset.key === key) ?? rows[0];
+    (row?.querySelector('button') ?? pasteButton)?.focus();
   };
 
   const toastActions = () =>
@@ -247,7 +262,7 @@
     show: typeof toast.error,
     message: string,
     label: string,
-    removed: Removed,
+    removed: readonly Removed[],
     byKeyboard: boolean
   ) => {
     let shown: Element | null | undefined;
@@ -269,7 +284,7 @@
       );
   };
 
-  const undo = async (removed: Removed, byKeyboard: boolean) => {
+  const undo = async (removed: readonly Removed[], byKeyboard: boolean) => {
     const restored = await fromLibrary((library) => library.restore(removed));
     if (restored === undefined)
       return offerRestore(
@@ -280,19 +295,47 @@
         byKeyboard
       );
     await refreshList();
-    if (byKeyboard) await focusHome();
+    if (byKeyboard) await focusHome(removed[0]?.saved.entry.key);
   };
 
-  const remove = async ({ key, id }: Listing, byKeyboard: boolean) => {
-    listed = listed.filter((other) => other.key !== key);
+  const removedMessage = (removed: readonly Removed[]) =>
+    removed.length === 1
+      ? `Removed “${removed[0]!.saved.entry.title}”`
+      : `Removed ${String(removed.length)}`;
+
+  const remove = async (leaving: readonly Listing[], byKeyboard: boolean) => {
+    const keys = new Set(leaving.map(({ key }) => key));
+    listed = listed.filter((other) => !keys.has(other.key));
+    editing = false;
+    chosen = [];
     attempt++;
     view = { kind: 'form' };
-    const removed = await fromLibrary((library) => library.remove(key, id));
-    if (removed?.saved !== undefined)
-      return offerRestore(toast, 'Removed', 'Undo', removed, byKeyboard);
+    const removed = await fromLibrary((library) => library.remove(leaving));
+    if (removed !== undefined && removed.length > 0) {
+      offerRestore(toast, removedMessage(removed), 'Undo', removed, byKeyboard);
+      return refreshList();
+    }
     if (removed === undefined) toast.error(UNREMOVABLE);
     await refreshList();
     if (byKeyboard) await focusHome();
+  };
+
+  const startEditing = async () => {
+    editing = true;
+    chosen = [];
+    await tick();
+    selectButton?.focus();
+  };
+
+  const stopEditing = async () => {
+    editing = false;
+    chosen = [];
+    await tick();
+    editButton?.focus();
+  };
+
+  const pick = (id: string, checked: boolean) => {
+    chosen = checked ? [...chosen, id] : chosen.filter((other) => other !== id);
   };
 
   const choose = (next: Entry) => {
@@ -342,134 +385,202 @@
 
 {#if view.kind === 'form'}
   <main class="mx-auto flex min-h-svh max-w-prose flex-col gap-4 p-6">
-    <div class="flex flex-col gap-2">
-      <input
-        bind:this={fileInput}
-        class="hidden"
-        type="file"
-        accept={ACCEPTED_FILES}
-        aria-label="Choose file"
-        onchange={(event) => openChosenFile(event.currentTarget)}
-      />
-      <Button
-        bind:ref={pasteButton}
-        variant="outline"
-        size="lg"
-        data-choice="paste"
-        aria-expanded={entry === 'text'}
-        onclick={() => void pasteFrom(readClipboard())}>Paste</Button
-      >
-      <Button
-        variant="outline"
-        size="lg"
-        data-choice="link"
-        aria-expanded={entry === 'link'}
-        onclick={() => choose('link')}>Open link</Button
-      >
-      <Button
-        variant="outline"
-        size="lg"
-        data-choice="file"
-        onclick={() => {
-          attempt++;
-          fileInput?.click();
-        }}>Choose file</Button
-      >
-    </div>
-
-    {#if entry === 'text'}
-      <form
-        class="flex flex-col gap-2"
-        onsubmit={(event) => {
-          event.preventDefault();
-          void open({ kind: 'text', text }, clearText);
-        }}
-      >
-        <Textarea
-          bind:ref={textArea}
-          bind:value={text}
-          oninput={forgetError}
-          aria-label="Text"
+    {#if !editingNow}
+      <div class="flex flex-col gap-2">
+        <input
+          bind:this={fileInput}
+          class="hidden"
+          type="file"
+          accept={ACCEPTED_FILES}
+          aria-label="Choose file"
+          onchange={(event) => openChosenFile(event.currentTarget)}
         />
-        {#if text !== ''}
+        <Button
+          bind:ref={pasteButton}
+          variant="outline"
+          size="lg"
+          data-choice="paste"
+          aria-expanded={entry === 'text'}
+          onclick={() => void pasteFrom(readClipboard())}>Paste</Button
+        >
+        <Button
+          variant="outline"
+          size="lg"
+          data-choice="link"
+          aria-expanded={entry === 'link'}
+          onclick={() => choose('link')}>Open link</Button
+        >
+        <Button
+          variant="outline"
+          size="lg"
+          data-choice="file"
+          onclick={() => {
+            attempt++;
+            fileInput?.click();
+          }}>Choose file</Button
+        >
+      </div>
+
+      {#if entry === 'text'}
+        <form
+          class="flex flex-col gap-2"
+          onsubmit={(event) => {
+            event.preventDefault();
+            void open({ kind: 'text', text }, clearText);
+          }}
+        >
+          <Textarea
+            bind:ref={textArea}
+            bind:value={text}
+            oninput={forgetError}
+            aria-label="Text"
+          />
+          {#if text !== ''}
+            <div class="flex gap-2">
+              <div class="grid flex-1">
+                {#if text.trim() !== ''}
+                  <Button type="submit" size="lg">Read text</Button>
+                {/if}
+              </div>
+              <Button
+                variant="ghost"
+                size="icon-lg"
+                aria-label="Clear"
+                onclick={() => {
+                  text = '';
+                  forgetError();
+                  textArea?.focus();
+                }}><XIcon /></Button
+              >
+            </div>
+          {/if}
+        </form>
+      {:else if entry === 'link'}
+        <form
+          class="flex flex-col gap-2"
+          onsubmit={(event) => {
+            event.preventDefault();
+            void open({ kind: 'link', url: link }, clearLink);
+          }}
+        >
           <div class="flex gap-2">
             <div class="grid flex-1">
-              {#if text.trim() !== ''}
-                <Button type="submit" size="lg">Read text</Button>
-              {/if}
+              <Input
+                bind:ref={linkInput}
+                bind:value={link}
+                type="text"
+                inputmode="url"
+                autocapitalize="off"
+                autocomplete="url"
+                spellcheck={false}
+                placeholder="https://"
+                aria-label="Link"
+                oninput={forgetError}
+              />
             </div>
-            <Button
-              variant="ghost"
-              size="icon-lg"
-              aria-label="Clear"
-              onclick={() => {
-                text = '';
-                forgetError();
-                textArea?.focus();
-              }}><XIcon /></Button
-            >
+            {#if link !== ''}
+              <Button
+                variant="ghost"
+                size="icon-lg"
+                aria-label="Clear"
+                onclick={() => {
+                  link = '';
+                  forgetError();
+                  linkInput?.focus();
+                }}><XIcon /></Button
+              >
+            {/if}
           </div>
-        {/if}
-      </form>
-    {:else if entry === 'link'}
-      <form
-        class="flex flex-col gap-2"
-        onsubmit={(event) => {
-          event.preventDefault();
-          void open({ kind: 'link', url: link }, clearLink);
-        }}
-      >
-        <div class="flex gap-2">
-          <div class="grid flex-1">
-            <Input
-              bind:ref={linkInput}
-              bind:value={link}
-              type="text"
-              inputmode="url"
-              autocapitalize="off"
-              autocomplete="url"
-              spellcheck={false}
-              placeholder="https://"
-              aria-label="Link"
-              oninput={forgetError}
-            />
-          </div>
-          {#if link !== ''}
-            <Button
-              variant="ghost"
-              size="icon-lg"
-              aria-label="Clear"
-              onclick={() => {
-                link = '';
-                forgetError();
-                linkInput?.focus();
-              }}><XIcon /></Button
-            >
+          {#if link.trim() !== ''}
+            <Button type="submit" size="lg">Read link</Button>
           {/if}
-        </div>
-        {#if link.trim() !== ''}
-          <Button type="submit" size="lg">Read link</Button>
-        {/if}
-      </form>
-    {/if}
+        </form>
+      {/if}
 
-    {#if view.error !== undefined}
-      <p role="alert" class="text-destructive">{view.error}</p>
+      {#if view.error !== undefined}
+        <p role="alert" class="text-destructive">{view.error}</p>
+      {/if}
     {/if}
 
     {#if listed.length > 0}
-      <ul bind:this={savedList} class="flex flex-col border-t pt-2">
-        {#each listed as listing (listing.key)}
-          <li class="grid">
-            <Button variant="ghost" size="lg" onclick={() => reopen(listing)}
-              ><span
-                class="line-clamp-2 w-full text-start leading-tight wrap-break-word whitespace-normal"
-                >{listing.title}</span
-              ><ChevronRightIcon class="text-muted-foreground" /></Button
+      <section class="flex flex-col gap-2 border-t pt-2">
+        <div
+          class={[
+            'flex items-center gap-2',
+            editingNow ? 'justify-between' : 'justify-end'
+          ]}
+        >
+          {#if editingNow}
+            <Button
+              bind:ref={selectButton}
+              variant="ghost"
+              size="lg"
+              onclick={() =>
+                (chosen = allChosen ? [] : listed.map(({ id }) => id))}
+              >{allChosen ? 'Select none' : 'Select all'}</Button
             >
-          </li>
-        {/each}
-      </ul>
+            <div class="flex gap-2">
+              {#if picked.length > 0}
+                <Button
+                  variant="destructive"
+                  size="lg"
+                  onclick={(event) => void remove(picked, event.detail === 0)}
+                  >Remove {picked.length}</Button
+                >
+              {/if}
+              <Button
+                variant="ghost"
+                size="lg"
+                onclick={() => void stopEditing()}>Done</Button
+              >
+            </div>
+          {:else}
+            <Button
+              bind:ref={editButton}
+              variant="ghost"
+              size="lg"
+              onclick={() => void startEditing()}>Edit</Button
+            >
+          {/if}
+        </div>
+        <ul bind:this={savedList} class="flex flex-col">
+          {#each listed as listing (listing.key)}
+            <li class="grid" data-key={listing.key}>
+              {#if editingNow}
+                <label class="flex min-h-11 items-center gap-3 px-2.5">
+                  <Checkbox
+                    checked={chosen.includes(listing.id)}
+                    onCheckedChange={(checked) => pick(listing.id, checked)}
+                  />
+                  <span class="line-clamp-2 leading-tight wrap-break-word"
+                    >{listing.title}</span
+                  >
+                </label>
+              {:else}
+                <Button
+                  variant="ghost"
+                  size="lg"
+                  aria-describedby={listing.read === undefined
+                    ? undefined
+                    : `${listing.key}-read`}
+                  onclick={() => reopen(listing)}
+                  ><span
+                    class="line-clamp-2 w-full text-start leading-tight wrap-break-word whitespace-normal"
+                    >{listing.title}</span
+                  >{#if listing.read !== undefined}<span
+                      id="{listing.key}-read"
+                      aria-hidden="true"
+                      class="text-muted-foreground"
+                      >{percent(listing.read)}</span
+                    >{/if}<ChevronRightIcon
+                    class="text-muted-foreground"
+                  /></Button
+                >
+              {/if}
+            </li>
+          {/each}
+        </ul>
+      </section>
     {/if}
   </main>
 {:else}
@@ -479,9 +590,9 @@
       doc={view.kind === 'reading' ? view.doc : undefined}
       start={opened?.place}
       onclose={close}
-      onplace={opened && savePlace(opened.entry)}
+      onplace={opened && savePlace(opened)}
       onremove={opened &&
-        ((byKeyboard) => void remove(opened.entry, byKeyboard))}
+        ((byKeyboard) => void remove([opened.entry], byKeyboard))}
     />
   {/key}
 {/if}

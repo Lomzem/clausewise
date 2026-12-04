@@ -249,7 +249,7 @@ test('an imported document is listed after a reload and opens from the list', as
   await openText(page, 'rain.txt', NOTES.rain);
   await page.reload();
   await expect(saved(page, 'rain')).toBeVisible();
-  expect(await visibleLines(page)).toEqual([...CHOICES, 'rain']);
+  expect(await visibleLines(page)).toEqual([...CHOICES, 'Edit', 'rain']);
   await expectTapTargets(library(page).getByRole('button'));
   await expect(
     saved(page, 'rain').locator('svg[aria-hidden="true"]')
@@ -273,6 +273,7 @@ test('the list puts the most recently opened document first', async ({
   await expect(library(page)).toHaveText(['rain', 'fire', 'letter']);
   expect(await visibleLines(page)).toEqual([
     ...CHOICES,
+    'Edit',
     'rain',
     'fire',
     'letter'
@@ -315,7 +316,11 @@ test('a removed document disappears at once and Undo brings it back', async ({
   );
   const undo = await removeOpenDocument(page);
   await expect(library(page)).toHaveCount(0);
-  expect(await visibleLines(page)).toEqual([...CHOICES, 'Removed', 'Undo']);
+  expect(await visibleLines(page)).toEqual([
+    ...CHOICES,
+    'Removed “rain”',
+    'Undo'
+  ]);
   await expectVisibleTapTarget(undo);
 
   await undo.click();
@@ -353,7 +358,34 @@ test('importing the same EPUB again opens the saved entry at its place', async (
   await importAlice();
   expect(await firstVisibleParagraph(page)).toBe(place);
   await close(page);
-  await expect(library(page)).toHaveText(["Alice's Adventures in Wonderland"]);
+  await expect(library(page)).toHaveCount(1);
+});
+
+const shownProgress = async (page: Page, title: string, at: RegExp) => {
+  const row = saved(page, title);
+  await expect(row).toContainText(at);
+  const shown = at.exec(await row.innerText())![0];
+  await expect(row).toHaveAccessibleDescription(shown);
+};
+
+test('a saved document shows how far it was read, even inside one long paragraph', async ({
+  page
+}) => {
+  await openText(page, 'chapter.txt', CHAPTER.toString().replace(/\s+/g, ' '));
+  await laidOut(page);
+  await settled(page);
+  await scrollToMiddle(page);
+  await nextFrames(page);
+  await placeSaved(page);
+  await close(page);
+  await shownProgress(page, 'chapter', /(?<!\d)(2[5-9]|[3-6]\d|7[0-5])%/);
+
+  await reopenChapter(page);
+  await page.evaluate(() => scrollTo(0, document.body.scrollHeight));
+  await nextFrames(page);
+  await placeSaved(page);
+  await close(page);
+  await shownProgress(page, 'chapter', /(?<!\d)(9\d|100)%/);
 });
 
 test('opening the same link again uses the saved copy without a fetch', async ({
@@ -514,6 +546,7 @@ test('a remove that fails keeps the document and says so', async ({ page }) => {
   await animationsDone(page);
   expect(await visibleLines(page)).toEqual([
     ...CHOICES,
+    'Edit',
     'rain',
     "This couldn't be removed."
   ]);
@@ -903,4 +936,140 @@ test('a text saved with its outer whitespace before keys ignored it stays one en
   await page.reload();
   await expect(library(page).first()).toBeVisible();
   await expect(library(page)).toHaveCount(1);
+});
+
+test('Edit removes the chosen documents at once, and one Undo restores each with its place and link', async ({
+  page
+}) => {
+  await saveNotes(page);
+  await page.route(`${REDIRECTING_URL}*`, (route) => route.abort('failed'));
+  await routeArticle(page);
+  await page.goto(`./#url=${encodeURIComponent(REDIRECTING_URL)}`);
+  await expect(article(page).getByRole('heading', { level: 1 })).toHaveText(
+    'Clause'
+  );
+  await close(page);
+  const place = await openChapterInMiddle(page);
+  await placeSaved(page);
+  await close(page);
+  await expect(library(page)).toHaveCount(5);
+
+  await page.getByRole('button', { name: 'Edit' }).click();
+  await expect(page.getByRole('button', { name: 'Paste' })).toHaveCount(0);
+  await page.getByRole('checkbox').nth(1).click();
+  await expect(page.getByRole('button', { name: 'Remove 1' })).toBeVisible();
+  await page.getByRole('button', { name: 'Select all' }).click();
+  await expect(page.getByRole('checkbox', { checked: true })).toHaveCount(5);
+  await page.getByRole('checkbox', { name: 'fire' }).click();
+  await expectTapTargets(library(page).locator('label'));
+  expect(await visibleLines(page)).toEqual([
+    'Select all',
+    'Remove 4',
+    'Done',
+    'chapter',
+    'Clause',
+    'fire',
+    'letter',
+    'rain'
+  ]);
+  await shot(page, 'library-edit');
+  await page.getByRole('button', { name: 'Remove 4' }).click();
+  await expect(library(page)).toHaveText(['fire']);
+  const undo = page.getByRole('button', { name: 'Undo' });
+  await expect(page.getByText('Removed 4')).toBeVisible();
+  const other = await page.context().newPage();
+  await other.goto('./');
+  await expect(library(other)).toHaveText(['fire']);
+  await other.close();
+  await undo.click();
+  await expect(library(page)).toHaveCount(5);
+
+  await reopenChapter(page);
+  await expectSamePlace(page, place, 'after Undo of all');
+  await close(page);
+  await blockWorker(page);
+  await page.goto(`./#url=${encodeURIComponent(REDIRECTING_URL)}`);
+  await expect(article(page).getByRole('heading', { level: 1 })).toHaveText(
+    'Clause'
+  );
+});
+
+test('Done leaves edit mode without removing anything, and the keyboard keeps its place', async ({
+  page
+}) => {
+  await saveNotes(page);
+  await page.getByRole('button', { name: 'Edit' }).focus();
+  await page.keyboard.press('Enter');
+  await expect(page.getByRole('button', { name: 'Select all' })).toBeFocused();
+  await page.keyboard.press('Enter');
+  await page.getByRole('button', { name: 'Done' }).focus();
+  await page.keyboard.press('Enter');
+  await expect(page.getByRole('button', { name: 'Edit' })).toBeFocused();
+  await expect(page.getByRole('checkbox')).toHaveCount(0);
+  await expect(library(page)).toHaveCount(3);
+  await expect(page.getByRole('button', { name: 'Paste' })).toBeVisible();
+});
+
+test('a batch remove that fails after its first document keeps every document', async ({
+  page
+}) => {
+  await page.addInitScript(() => {
+    const remove = IDBObjectStore.prototype.delete;
+    IDBObjectStore.prototype.delete = function (query) {
+      const armed = window as unknown as { failRemove?: number };
+      if (
+        this.name === 'entries' &&
+        armed.failRemove !== undefined &&
+        ++armed.failRemove > 1
+      )
+        throw new DOMException('Forced failure.', 'UnknownError');
+      return remove.call(this, query);
+    };
+  });
+  await saveNotes(page);
+  await page.getByRole('button', { name: 'Edit' }).click();
+  await page.getByRole('button', { name: 'Select all' }).click();
+  await page.evaluate(() => Object.assign(window, { failRemove: 0 }));
+  await page.getByRole('button', { name: 'Remove 3' }).click();
+  await expect(page.getByText("This couldn't be removed.")).toBeVisible();
+  await page.reload();
+  await expect(library(page)).toHaveCount(3);
+});
+
+const replaceInOtherTab = async (page: Page, name: keyof typeof NOTES) => {
+  const other = await page.context().newPage();
+  await other.goto('./');
+  await saved(other, name).click();
+  await other.getByRole('button', { name: 'Remove' }).click();
+  await expect(saved(other, name)).toHaveCount(0);
+  await openText(other, `${name}.txt`, NOTES[name]);
+  await other.close();
+};
+
+test('a document replaced in another tab is not chosen in Edit', async ({
+  page
+}) => {
+  await saveNotes(page);
+  await saved(page, 'fire').click();
+  await page.getByRole('button', { name: 'Remove' }).click();
+  const undo = page.getByRole('button', { name: 'Undo' });
+  await page.getByRole('button', { name: 'Edit' }).click();
+  await page.getByRole('checkbox', { name: 'rain' }).click();
+  await replaceInOtherTab(page, 'rain');
+  await undo.click();
+  await expect(library(page)).toHaveCount(3);
+  await expect(page.getByRole('checkbox', { name: 'rain' })).not.toBeChecked();
+  await expect(page.getByRole('button', { name: /^Remove/ })).toHaveCount(0);
+});
+
+test('a batch remove that meets a document replaced in another tab keeps the replacement listed', async ({
+  page
+}) => {
+  await saveNotes(page);
+  await page.getByRole('button', { name: 'Edit' }).click();
+  await page.getByRole('checkbox', { name: 'rain' }).click();
+  await page.getByRole('checkbox', { name: 'letter' }).click();
+  await replaceInOtherTab(page, 'rain');
+  await page.getByRole('button', { name: 'Remove 2' }).click();
+  await expect(library(page)).toHaveText(['rain', 'fire']);
 });

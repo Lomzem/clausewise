@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, expect, jest, test } from 'bun:test';
-import { anchorSaver, parseAnchor, type Anchor } from './anchor';
+import { anchorSaver, parseAnchor, shareOf, type Anchor } from './anchor';
 
 beforeEach(() => jest.useFakeTimers());
 afterEach(() => jest.useRealTimers());
@@ -85,4 +85,25 @@ test('a stored anchor needs two whole, non-negative counts', () => {
     { index: '3', offset: 0 }
   ])
     expect(parseAnchor(raw)).toBeUndefined();
+});
+
+test('the share read counts the characters before the anchor', () => {
+  const doc = (...paragraphs: number[][]) => ({
+    title: 'Doc',
+    origin: { kind: 'text' } as const,
+    sections: paragraphs.map((lengths) => ({
+      title: '',
+      paragraphs: lengths.map((length) => 'x'.repeat(length))
+    }))
+  });
+  expect(shareOf(doc([1_000]))({ index: 0, offset: 500 })).toBe(0.5);
+  expect(shareOf(doc([100], [300]))({ index: 1, offset: 150 })).toBe(0.625);
+  expect(shareOf(doc([100]))({ index: 3, offset: 0 })).toBe(1);
+  expect(shareOf(doc())({ index: 0, offset: 0 })).toBe(0);
+  const spaced = {
+    ...doc(),
+    sections: [{ title: '', paragraphs: ['ab cd  ef\n', 'gh ij'] }]
+  };
+  expect(shareOf(spaced)({ index: 0, offset: 3 })).toBe(0.3);
+  expect(shareOf(spaced)({ index: 1, offset: 2 })).toBe(0.8);
 });

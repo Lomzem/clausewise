@@ -8,6 +8,7 @@ export interface Entry {
   readonly kind: Origin['kind'];
   readonly added: number;
   readonly opened: number;
+  readonly read?: number;
 }
 
 const KINDS = [
@@ -18,7 +19,7 @@ const KINDS = [
 
 export const parseEntry = (raw: unknown): Entry | undefined => {
   if (typeof raw !== 'object' || raw === null) return undefined;
-  const { key, id, title, kind, added, opened } = raw as Partial<
+  const { key, id, title, kind, added, opened, read } = raw as Partial<
     Record<keyof Entry, unknown>
   >;
   const known = KINDS.find((option) => option === kind);
@@ -34,7 +35,8 @@ export const parseEntry = (raw: unknown): Entry | undefined => {
         title,
         kind: known,
         added,
-        opened
+        opened,
+        ...(typeof read === 'number' && read >= 0 && read <= 1 ? { read } : {})
       }
     : undefined;
 };
