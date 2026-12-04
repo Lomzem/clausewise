@@ -75,7 +75,7 @@ The crowd of 45,000 cheered for 10.5 minutes.
   },
   {
     id: 'subordinate-because',
-    tier: 'tracked',
+    tier: 'must',
     text: 'We stayed inside because it was raining.',
     expected: layout`
 We stayed inside
@@ -84,7 +84,7 @@ We stayed inside
   },
   {
     id: 'subordinate-fronted-although',
-    tier: 'tracked',
+    tier: 'must',
     text: 'Although the road was icy, we drove to town.',
     expected: layout`
 Although the road was icy,
@@ -93,7 +93,7 @@ we drove to town.
   },
   {
     id: 'subordinate-even-though-after-comma',
-    tier: 'tracked',
+    tier: 'must',
     text: 'She smiled, even though she was tired.',
     expected: layout`
 She smiled,
@@ -102,7 +102,7 @@ She smiled,
   },
   {
     id: 'subordinate-so-that',
-    tier: 'tracked',
+    tier: 'must',
     text: 'He spoke slowly so that everyone could follow.',
     expected: layout`
 He spoke slowly
@@ -111,7 +111,7 @@ He spoke slowly
   },
   {
     id: 'subordinate-until-then-unless',
-    tier: 'tracked',
+    tier: 'must',
     text: 'I will wait here until you return, unless the train is late.',
     expected: layout`
 I will wait here
@@ -121,7 +121,7 @@ I will wait here
   },
   {
     id: 'subordinate-whereas',
-    tier: 'tracked',
+    tier: 'must',
     text: 'Cats sleep all day, whereas dogs need long walks.',
     expected: layout`
 Cats sleep all day,
@@ -130,7 +130,7 @@ Cats sleep all day,
   },
   {
     id: 'since-as-preposition-and-subordinator',
-    tier: 'tracked',
+    tier: 'must',
     text: 'We have lived here since 1990. Since you asked, I will tell you.',
     expected: layout`
 We have lived here since 1990.
@@ -140,7 +140,7 @@ I will tell you.
   },
   {
     id: 'after-as-preposition-before-as-subordinator',
-    tier: 'tracked',
+    tier: 'must',
     text: 'After dinner we walked home before the storm began.',
     expected: layout`
 After dinner we walked home
@@ -149,7 +149,7 @@ After dinner we walked home
   },
   {
     id: 'subordinate-if',
-    tier: 'tracked',
+    tier: 'must',
     text: 'You can stay if you are quiet.',
     expected: layout`
 You can stay
@@ -158,7 +158,7 @@ You can stay
   },
   {
     id: 'subordinate-fronted-while',
-    tier: 'tracked',
+    tier: 'must',
     text: 'While Anna cooked, Ben set the table.',
     expected: layout`
 While Anna cooked,
@@ -460,7 +460,7 @@ but you do not observe.”
   },
   {
     id: 'url-stays-whole',
-    tier: 'tracked',
+    tier: 'must',
     text: 'Read the guide at https://example.com/docs?id=1 before you start.',
     expected: layout`
 Read the guide at https://example.com/docs?id=1

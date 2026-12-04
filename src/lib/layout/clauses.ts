@@ -1,0 +1,223 @@
+import {
+  isOpeningPunctuation,
+  startsClause,
+  startsVerbGroup,
+  type Tokens
+} from './grammar.ts';
+import { conjunctions, nominativePronouns } from './lexicon.ts';
+import { deeper, type Depth, type Role } from './types.ts';
+
+type FrameKind =
+  | 'base'
+  | 'fronted'
+  | 'subordinate'
+  | 'relative'
+  | 'parenthetical'
+  | 'paren'
+  | 'dash';
+
+const frameBehavior: Record<
+  FrameKind,
+  {
+    readonly closesOnComma: boolean;
+    readonly closesOnVerb: boolean;
+    readonly bracket: boolean;
+  }
+> = {
+  base: { closesOnComma: false, closesOnVerb: false, bracket: true },
+  fronted: { closesOnComma: true, closesOnVerb: false, bracket: false },
+  subordinate: { closesOnComma: true, closesOnVerb: true, bracket: false },
+  relative: { closesOnComma: true, closesOnVerb: true, bracket: false },
+  parenthetical: { closesOnComma: true, closesOnVerb: false, bracket: false },
+  paren: { closesOnComma: false, closesOnVerb: false, bracket: true },
+  dash: { closesOnComma: false, closesOnVerb: false, bracket: true }
+};
+
+type Frame = {
+  readonly kind: FrameKind;
+  readonly depth: Depth;
+  readonly openedAt: number;
+  lastVerb: number | undefined;
+};
+
+type Opening = 'subordinate' | 'subordinateBeforeClause';
+
+type Marker = { readonly phrase: readonly string[]; readonly opening: Opening };
+
+const phrases = (opening: Opening, list: string): Marker[] =>
+  list.split(',').map((phrase) => ({
+    phrase: phrase.trim().split(' '),
+    opening
+  }));
+
+const markers: readonly Marker[] = [
+  ...phrases(
+    'subordinate',
+    'although, because, when, if, while, unless, whereas, so that, even though'
+  ),
+  ...phrases('subordinateBeforeClause', 'since, after, before, until')
+];
+
+const markersByFirstWord = new Map<string, readonly Marker[]>();
+for (const marker of [...markers].sort(
+  (left, right) => right.phrase.length - left.phrase.length
+)) {
+  const first = marker.phrase[0]!;
+  markersByFirstWord.set(first, [
+    ...(markersByFirstWord.get(first) ?? []),
+    marker
+  ]);
+}
+
+export type ClauseLine = { readonly start: number; readonly depth: Depth };
+
+export type SentenceAnalysis = {
+  readonly lines: readonly ClauseLine[];
+  readonly roles: readonly Role[];
+};
+
+export const analyzeSentence = (tokens: Tokens): SentenceAnalysis => {
+  const roles = tokens.map((token) => token.role);
+  const stack: Frame[] = [
+    { kind: 'base', depth: 0, openedAt: 0, lastVerb: undefined }
+  ];
+  const starts = new Map<number, Depth>([[0, 0]]);
+  const clauseStart = 0;
+  let resume = false;
+
+  const top = (): Frame => stack[stack.length - 1]!;
+
+  const lineStart = (at: number): number => {
+    let start = at;
+    while (start > 0 && isOpeningPunctuation(tokens, start - 1)) start -= 1;
+    return start;
+  };
+
+  const startLine = (at: number, depth: Depth): void => {
+    const start = lineStart(at);
+    if (start > 0) starts.set(start, depth);
+    resume = false;
+  };
+
+  const firstWordInBracket = (at: number): boolean => {
+    const frame = top();
+    if (!frameBehavior[frame.kind].bracket || frame.kind === 'base')
+      return false;
+    for (let index = frame.openedAt + 1; index < at; index += 1) {
+      if (tokens[index]!.kind !== 'punctuation') return false;
+    }
+    return true;
+  };
+
+  const push = (kind: FrameKind, at: number, depth: Depth): void => {
+    if (firstWordInBracket(at)) {
+      stack.push({
+        kind,
+        depth: top().depth,
+        openedAt: at,
+        lastVerb: undefined
+      });
+      resume = false;
+      return;
+    }
+    const nested = lineStart(at) === 0 ? top().depth : depth;
+    stack.push({ kind, depth: nested, openedAt: at, lastVerb: undefined });
+    startLine(at, nested);
+  };
+
+  const popWhile = (closes: (frame: Frame) => boolean): boolean => {
+    let popped = false;
+    while (stack.length > 1 && closes(top())) {
+      stack.pop();
+      popped = true;
+    }
+    return popped;
+  };
+
+  const fronted = (at: number): boolean => {
+    for (let index = clauseStart; index < at; index += 1) {
+      const token = tokens[index]!;
+      if (token.kind !== 'punctuation' && !conjunctions.has(token.lower))
+        return false;
+    }
+    return true;
+  };
+
+  const embeddedSubjectBetween = (from: number, to: number): boolean => {
+    for (let index = from + 1; index < to; index += 1) {
+      const token = tokens[index]!;
+      if (nominativePronouns.has(token.lower) || conjunctions.has(token.lower))
+        return true;
+    }
+    return false;
+  };
+
+  const closeOnVerb = (at: number): void => {
+    let closed = false;
+    while (
+      frameBehavior[top().kind].closesOnVerb &&
+      top().lastVerb !== undefined &&
+      !embeddedSubjectBetween(top().lastVerb!, at)
+    ) {
+      stack.pop();
+      closed = true;
+    }
+    if (closed) startLine(at, top().depth);
+  };
+
+  const openSubordinate = (at: number, length: number): boolean => {
+    const isFronted = fronted(at);
+    if (isFronted && tokens[at + 1]?.role === 'verb') return false;
+    for (let index = at; index < at + length; index += 1)
+      roles[index] = 'conjunction';
+    if (isFronted) push('fronted', at, top().depth);
+    else push('subordinate', at, deeper(top().depth));
+    return true;
+  };
+
+  const openings: Record<Opening, (at: number, length: number) => boolean> = {
+    subordinate: openSubordinate,
+    subordinateBeforeClause: (at, length) =>
+      startsClause(tokens, at + length) && openSubordinate(at, length)
+  };
+
+  const matchMarker = (at: number): Marker | undefined =>
+    markersByFirstWord
+      .get(tokens[at]!.lower)
+      ?.find((marker) =>
+        marker.phrase.every(
+          (word, offset) => tokens[at + offset]?.lower === word
+        )
+      );
+
+  const handlePunctuation = (at: number): void => {
+    const text = tokens[at]!.text;
+    if (text === ',') {
+      if (popWhile((frame) => frameBehavior[frame.kind].closesOnComma))
+        resume = true;
+    }
+  };
+
+  for (let at = 0; at < tokens.length; at += 1) {
+    const token = tokens[at]!;
+    if (token.kind === 'punctuation') {
+      handlePunctuation(at);
+      continue;
+    }
+    const previous = tokens[at - 1];
+    const marker =
+      previous?.role === 'determiner' ? undefined : matchMarker(at);
+    if (marker && openings[marker.opening](at, marker.phrase.length)) {
+      at += marker.phrase.length - 1;
+      continue;
+    }
+    if (startsVerbGroup(tokens, at) && !token.gerund) closeOnVerb(at);
+    if (resume) startLine(at, top().depth);
+    if (roles[at] === 'verb') top().lastVerb = at;
+  }
+
+  const lines = [...starts]
+    .sort(([left], [right]) => left - right)
+    .map(([start, depth]) => ({ start, depth }));
+  return { lines, roles };
+};

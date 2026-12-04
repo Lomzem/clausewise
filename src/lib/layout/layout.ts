@@ -1,7 +1,25 @@
+import { analyzeSentence } from './clauses.ts';
 import { splitSentences } from './sentences.ts';
-import { tagTokens } from './tag.ts';
+import { tagTokens, type TaggedToken } from './tag.ts';
 import { normalizeWhitespace, tokenize } from './tokenize.ts';
-import type { LayoutOptions, Line, Token } from './types.ts';
+import type { LayoutOptions, Line, Role, Token } from './types.ts';
+
+const toToken = (token: TaggedToken, role: Role): Token => ({
+  text: token.text,
+  role,
+  spaceAfter: token.spaceAfter
+});
+
+const layoutSentence = (sentence: readonly TaggedToken[]): Line[] => {
+  const { lines, roles } = analyzeSentence(sentence);
+  return lines.map(({ start, depth }, index) => ({
+    depth,
+    startsSentence: index === 0,
+    tokens: sentence
+      .slice(start, lines[index + 1]?.start ?? sentence.length)
+      .map((token, offset) => toToken(token, roles[start + offset]!))
+  }));
+};
 
 export const layoutParagraph = (
   text: string,
@@ -10,13 +28,5 @@ export const layoutParagraph = (
   void options;
   const normalized = normalizeWhitespace(text);
   const tokens = tagTokens(normalized, tokenize(normalized));
-  return splitSentences(tokens).map((sentence): Line => ({
-    depth: 0,
-    startsSentence: true,
-    tokens: sentence.map((raw): Token => ({
-      text: raw.text,
-      role: raw.role,
-      spaceAfter: raw.spaceAfter
-    }))
-  }));
+  return splitSentences(tokens).flatMap(layoutSentence);
 };

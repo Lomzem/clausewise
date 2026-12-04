@@ -55,6 +55,15 @@ describe('roles', () => {
     expect(marks.every(([, role]) => role === 'punctuation')).toBe(true);
   });
 
+  it('marks a subordinator as a conjunction only when it opens a clause', () => {
+    expect(roleOf('We have lived here since 1990.', 'since')).toBe(
+      'preposition'
+    );
+    expect(roleOf('Since you asked, I will tell you.', 'Since')).toBe(
+      'conjunction'
+    );
+  });
+
   it('agrees with the hand-tagged role set on at least 95% of tokens', () => {
     const pairs = roleGold.flatMap((entry) => {
       const expected = parseTagged(entry.tagged);
