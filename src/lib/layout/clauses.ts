@@ -174,6 +174,10 @@ export const analyzeSentence = (tokens: Tokens): SentenceAnalysis => {
   const starts = new Map<number, Depth>([[0, 0]]);
   let clauseStart = 0;
   let resume = false;
+  let coordinatorLine: number | undefined;
+  let closedAtComma:
+    | { readonly frame: Frame; readonly comma: number }
+    | undefined;
 
   const top = (): Frame => stack[stack.length - 1]!;
 
@@ -183,9 +187,21 @@ export const analyzeSentence = (tokens: Tokens): SentenceAnalysis => {
     return start;
   };
 
+  const onlyConjunctionsBetween = (from: number, to: number): boolean => {
+    for (let index = from; index < to; index += 1) {
+      if (!conjunctions.has(tokens[index]!.lower)) return false;
+    }
+    return true;
+  };
+
   const startLine = (at: number, depth: Depth): void => {
     const start = lineStart(at);
-    if (start > 0) starts.set(start, depth);
+    const joinsCoordinator =
+      coordinatorLine !== undefined &&
+      onlyConjunctionsBetween(coordinatorLine, start);
+    if (joinsCoordinator) starts.set(coordinatorLine!, depth);
+    else if (start > 0) starts.set(start, depth);
+    coordinatorLine = undefined;
     resume = false;
   };
 
@@ -210,19 +226,33 @@ export const analyzeSentence = (tokens: Tokens): SentenceAnalysis => {
       resume = false;
       return;
     }
-    const nested = lineStart(at) === 0 ? top().depth : depth;
+    const opensSentence =
+      lineStart(at) === 0 ||
+      (!frameBehavior[kind].bracket &&
+        onlyConjunctionsBetween(0, lineStart(at)));
+    const nested = opensSentence ? top().depth : depth;
     stack.push({ kind, depth: nested, openedAt: at, lastVerb: undefined });
-    startLine(at, nested);
+    if (opensSentence) resume = false;
+    else startLine(at, nested);
   };
 
-  const closeAtComma = (): boolean => {
-    let popped = false;
+  const closeAtComma = (comma: number): boolean => {
+    let closed: Frame | undefined;
     while (stack.length > 1 && frameBehavior[top().kind].closesOnComma) {
-      const frame = stack.pop()!;
-      popped = true;
-      if (tokens[frame.openedAt - 1]?.text === ',') break;
+      closed = stack.pop()!;
+      if (tokens[closed.openedAt - 1]?.text === ',') break;
     }
-    return popped;
+    closedAtComma = closed && { frame: closed, comma };
+    return closed !== undefined;
+  };
+
+  const siblingSubordinate = (at: number): Frame | undefined => {
+    if (!closedAtComma) return undefined;
+    const { frame, comma } = closedAtComma;
+    return (frame.kind === 'fronted' || frame.kind === 'subordinate') &&
+      onlyConjunctionsBetween(comma + 1, at)
+      ? frame
+      : undefined;
   };
 
   const opensNestedPhrase = (comma: number): boolean => {
@@ -285,11 +315,13 @@ export const analyzeSentence = (tokens: Tokens): SentenceAnalysis => {
   };
 
   const openSubordinate = (at: number, length: number): boolean => {
-    const isFronted = fronted(at);
+    const sibling = siblingSubordinate(at);
+    const isFronted = sibling ? sibling.kind === 'fronted' : fronted(at);
     if (isFronted && tokens[at + 1]?.role === 'verb') return false;
     for (let index = at; index < at + length; index += 1)
       roles[index] = 'conjunction';
-    if (isFronted) push('fronted', at, top().depth);
+    if (sibling) push(sibling.kind, at, sibling.depth);
+    else if (isFronted) push('fronted', at, top().depth);
     else push('subordinate', at, deeper(top().depth));
     return true;
   };
@@ -337,12 +369,10 @@ export const analyzeSentence = (tokens: Tokens): SentenceAnalysis => {
       while (isOpeningPunctuation(tokens, before)) before -= 1;
       const separator = tokens[before]?.text;
       if (separator !== ',' && separator !== ';') return false;
-      if (
-        !startsClause(tokens, at + 1) &&
-        !markersAt(at + 1).some((marker) => clauseOpenings.has(marker.opening))
-      )
-        return false;
+      if (!startsClause(tokens, at + 1) && !opensClause(at + 1)) return false;
       startLine(at, top().depth);
+      coordinatorLine = lineStart(at);
+      clauseStart = at;
       top().lastVerb = undefined;
       return true;
     },
@@ -360,6 +390,14 @@ export const analyzeSentence = (tokens: Tokens): SentenceAnalysis => {
       return true;
     }
   };
+
+  const opensClause = (at: number): boolean =>
+    markersAt(at).some(
+      (marker) =>
+        clauseOpenings.has(marker.opening) &&
+        (marker.opening !== 'subordinateBeforeClause' ||
+          startsClause(tokens, at + marker.phrase.length))
+    );
 
   const markersAt = (at: number): readonly Marker[] =>
     (markersByFirstWord.get(tokens[at]?.lower ?? '') ?? []).filter((marker) =>
@@ -393,7 +431,7 @@ export const analyzeSentence = (tokens: Tokens): SentenceAnalysis => {
   const handlePunctuation = (at: number): void => {
     const text = tokens[at]!.text;
     if (text === ',') {
-      if (!opensNestedPhrase(at) && closeAtComma()) resume = true;
+      if (!opensNestedPhrase(at) && closeAtComma(at)) resume = true;
       else if (
         top().lastVerb !== undefined &&
         tokens[at + 1]?.kind !== 'punctuation' &&

@@ -328,6 +328,54 @@ and the room fell silent.
 `
   },
   {
+    id: 'coordinator-joins-a-fronted-subordinate',
+    tier: 'must',
+    text: 'I came, and when it rained, I left.',
+    expected: layout`
+I came,
+and when it rained,
+I left.
+`
+  },
+  {
+    id: 'coordinated-subordinate-clauses-are-siblings',
+    tier: 'must',
+    text: 'She left because she was tired, and because she was hungry.',
+    expected: layout`
+She left
+  because she was tired,
+  and because she was hungry.
+`
+  },
+  {
+    id: 'fronted-subordinate-siblings-stay-at-depth-zero',
+    tier: 'must',
+    text: 'If he comes, if she comes, and if they call, we will go.',
+    expected: layout`
+If he comes,
+if she comes,
+and if they call,
+we will go.
+`
+  },
+  {
+    id: 'sentence-initial-coordinator-joins-a-fronted-subordinate',
+    tier: 'must',
+    text: 'And when he speaks of her, it is always kindly.',
+    expected: layout`
+And when he speaks of her,
+it is always kindly.
+`
+  },
+  {
+    id: 'coordinated-prepositional-phrase-is-not-a-clause',
+    tier: 'must',
+    text: 'I stayed after lunch, and after dinner.',
+    expected: layout`
+I stayed after lunch, and after dinner.
+`
+  },
+  {
     id: 'coordinate-but',
     tier: 'must',
     text: 'I called him twice, but he never answered.',
