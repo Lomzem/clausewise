@@ -32,4 +32,16 @@ describe('paragraphsFromText', () => {
       'Third paragraph.'
     ]);
   });
+
+  test('keeps a hard-wrapped sentence whole when the text has no blank line', () => {
+    const text =
+      'The Delegates who convened at the Federal Convention on\n' +
+      'May 25, 1787, quickly rejected the idea of revising the\n' +
+      'Articles of Confederation and agreed to construct a new\n' +
+      'framework for a national government.\nThey met in secret.';
+    expect(paragraphsFromText(text)).toEqual([
+      'The Delegates who convened at the Federal Convention on May 25, 1787, quickly rejected the idea of revising the Articles of Confederation and agreed to construct a new framework for a national government.',
+      'They met in secret.'
+    ]);
+  });
 });

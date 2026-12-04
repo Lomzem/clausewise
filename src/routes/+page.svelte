@@ -37,7 +37,7 @@
       case 'link':
         return parseLink(source.url)?.hostname ?? source.url;
       case 'file':
-        return source.file.name;
+        return source.file.name.replace(/\.txt$/i, '');
     }
   };
 

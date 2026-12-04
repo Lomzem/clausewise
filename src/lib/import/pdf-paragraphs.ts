@@ -1,3 +1,4 @@
+import { SENTENCE_END } from './text';
 export interface PdfTextItem {
   readonly str: string;
   readonly x: number;
@@ -21,7 +22,6 @@ const PARAGRAPH_GAP = 1.3;
 const INDENT = 0.8;
 const SHORT_LINE = 4;
 const FALLBACK_LEADING = 1.2;
-const SENTENCE_END = /[.!?:;"”’)\]]$/;
 const PAGE_NUMBER = /^\(?(page\s+)?([a-z]+|\d+)(\s+of\s+\d+)?\)?$/i;
 const ROMAN_NUMERAL =
   /^(?=[mdclxvi])m{0,3}(cm|cd|d?c{0,3})(xc|xl|l?x{0,3})(ix|iv|v?i{0,3})$/;
