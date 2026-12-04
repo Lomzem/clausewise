@@ -10,6 +10,7 @@
   import type { Viewport } from './schedule';
   import { loadSettings, saveSettings, type Settings } from './settings';
   import SettingsSheet from './settings-sheet.svelte';
+  import { textRuns } from './text-runs';
 
   let {
     title,
@@ -44,9 +45,6 @@
     }
     return low;
   };
-
-  // WebKit measures a Range in time proportional to the length of its text node.
-  const textRuns = (text: string) => text.match(/[^]{1,1024}/g) ?? [];
 
   const readingLine = () => header?.getBoundingClientRect().bottom ?? 0;
 
@@ -245,6 +243,7 @@
     return () => {
       live = false;
       cancelAnimationFrame(remembering);
+      remembering = 0;
       observer.disconnect();
       layouter.stop();
     };
