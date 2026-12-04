@@ -4,7 +4,10 @@ import svelte from 'eslint-plugin-svelte';
 import { defineConfig, includeIgnoreFile } from 'eslint/config';
 import globals from 'globals';
 import ts from 'typescript-eslint';
-import ui from './eslint.ui.config.js';
+import ui, {
+  OFF_MAIN_THREAD,
+  offMainThreadImport
+} from './eslint.ui.config.js';
 
 export default defineConfig(
   includeIgnoreFile(path.resolve(import.meta.dirname, '.gitignore')),
@@ -24,6 +27,31 @@ export default defineConfig(
         extraFileExtensions: ['.svelte'],
         parser: ts.parser
       }
+    }
+  },
+  {
+    files: ['src/**/*.ts', 'src/**/*.svelte'],
+    ignores: ['src/lib/layout/**', 'src/**/*.worker.ts'],
+    rules: {
+      'no-restricted-syntax': ['error', offMainThreadImport],
+      '@typescript-eslint/no-restricted-imports': [
+        'error',
+        {
+          patterns: [
+            {
+              group: [
+                'compromise',
+                'compromise/**',
+                '#lib/layout/*',
+                '!#lib/layout/lines.js',
+                '**/layout/*',
+                '!**/layout/lines*'
+              ],
+              message: OFF_MAIN_THREAD
+            }
+          ]
+        }
+      ]
     }
   },
   {

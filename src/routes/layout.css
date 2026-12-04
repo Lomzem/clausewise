@@ -3,7 +3,7 @@
 @import 'shadcn-svelte/tailwind.css';
 @import '@fontsource-variable/geist';
 
-@custom-variant dark (&:is(.dark *));
+@custom-variant dark (@media (prefers-color-scheme: dark));
 
 :root {
   --background: oklch(1 0 0);
@@ -38,44 +38,66 @@
   --sidebar-accent-foreground: oklch(0.205 0 0);
   --sidebar-border: oklch(0.922 0 0);
   --sidebar-ring: oklch(0.708 0 0);
+  --pos-noun: oklch(0.48 0.16 255);
+  --pos-verb: oklch(0.5 0.15 25);
+  --pos-adjective: oklch(0.49 0.13 150);
+  --pos-adverb: oklch(0.49 0.17 310);
+  --pos-function: oklch(0.52 0 0);
+  --pos-negation: oklch(0.52 0.13 55);
+  --selected: oklch(0.63 0 0);
 }
 
-.dark {
-  --background: oklch(0.145 0 0);
-  --foreground: oklch(0.985 0 0);
-  --card: oklch(0.205 0 0);
-  --card-foreground: oklch(0.985 0 0);
-  --popover: oklch(0.205 0 0);
-  --popover-foreground: oklch(0.985 0 0);
-  --primary: oklch(0.922 0 0);
-  --primary-foreground: oklch(0.205 0 0);
-  --secondary: oklch(0.269 0 0);
-  --secondary-foreground: oklch(0.985 0 0);
-  --muted: oklch(0.269 0 0);
-  --muted-foreground: oklch(0.708 0 0);
-  --accent: oklch(0.269 0 0);
-  --accent-foreground: oklch(0.985 0 0);
-  --destructive: oklch(0.704 0.191 22.216);
-  --border: oklch(1 0 0 / 10%);
-  --input: oklch(1 0 0 / 15%);
-  --ring: oklch(0.556 0 0);
-  --chart-1: oklch(0.87 0 0);
-  --chart-2: oklch(0.556 0 0);
-  --chart-3: oklch(0.439 0 0);
-  --chart-4: oklch(0.371 0 0);
-  --chart-5: oklch(0.269 0 0);
-  --sidebar: oklch(0.205 0 0);
-  --sidebar-foreground: oklch(0.985 0 0);
-  --sidebar-primary: oklch(0.488 0.243 264.376);
-  --sidebar-primary-foreground: oklch(0.985 0 0);
-  --sidebar-accent: oklch(0.269 0 0);
-  --sidebar-accent-foreground: oklch(0.985 0 0);
-  --sidebar-border: oklch(1 0 0 / 10%);
-  --sidebar-ring: oklch(0.556 0 0);
+@media (prefers-color-scheme: dark) {
+  :root {
+    --background: oklch(0.145 0 0);
+    --foreground: oklch(0.985 0 0);
+    --card: oklch(0.205 0 0);
+    --card-foreground: oklch(0.985 0 0);
+    --popover: oklch(0.205 0 0);
+    --popover-foreground: oklch(0.985 0 0);
+    --primary: oklch(0.922 0 0);
+    --primary-foreground: oklch(0.205 0 0);
+    --secondary: oklch(0.269 0 0);
+    --secondary-foreground: oklch(0.985 0 0);
+    --muted: oklch(0.269 0 0);
+    --muted-foreground: oklch(0.708 0 0);
+    --accent: oklch(0.269 0 0);
+    --accent-foreground: oklch(0.985 0 0);
+    --destructive: oklch(0.704 0.191 22.216);
+    --border: oklch(1 0 0 / 10%);
+    --input: oklch(1 0 0 / 15%);
+    --ring: oklch(0.556 0 0);
+    --chart-1: oklch(0.87 0 0);
+    --chart-2: oklch(0.556 0 0);
+    --chart-3: oklch(0.439 0 0);
+    --chart-4: oklch(0.371 0 0);
+    --chart-5: oklch(0.269 0 0);
+    --sidebar: oklch(0.205 0 0);
+    --sidebar-foreground: oklch(0.985 0 0);
+    --sidebar-primary: oklch(0.488 0.243 264.376);
+    --sidebar-primary-foreground: oklch(0.985 0 0);
+    --sidebar-accent: oklch(0.269 0 0);
+    --sidebar-accent-foreground: oklch(0.985 0 0);
+    --sidebar-border: oklch(1 0 0 / 10%);
+    --sidebar-ring: oklch(0.556 0 0);
+    --pos-noun: oklch(0.76 0.12 250);
+    --pos-verb: oklch(0.76 0.14 25);
+    --pos-adjective: oklch(0.78 0.14 150);
+    --pos-adverb: oklch(0.77 0.12 310);
+    --pos-function: oklch(0.7 0 0);
+    --pos-negation: oklch(0.8 0.14 70);
+    --selected: oklch(0.53 0 0);
+  }
 }
 
 @theme inline {
   --font-sans: 'Geist Variable', sans-serif;
+  --color-pos-noun: var(--pos-noun);
+  --color-pos-verb: var(--pos-verb);
+  --color-pos-adjective: var(--pos-adjective);
+  --color-pos-adverb: var(--pos-adverb);
+  --color-pos-function: var(--pos-function);
+  --color-pos-negation: var(--pos-negation);
   --color-sidebar-ring: var(--sidebar-ring);
   --color-sidebar-border: var(--sidebar-border);
   --color-sidebar-accent-foreground: var(--sidebar-accent-foreground);
@@ -125,5 +147,132 @@
   }
   html {
     @apply font-sans;
+  }
+}
+
+button {
+  min-block-size: calc(var(--spacing) * 11);
+  min-inline-size: calc(var(--spacing) * 11);
+}
+
+[data-slot='toggle-group-item'][data-state='on'] {
+  --muted: var(--selected);
+}
+
+@layer components {
+  [data-reader] {
+    --reader-indent: 1.25em;
+    /* Only some WebKit builds anchor scrolling; the reader keeps its own anchor. */
+    overflow-anchor: none;
+  }
+
+  [data-reader][data-size='base'] [data-column] {
+    @apply text-base;
+  }
+  [data-reader][data-size='lg'] [data-column] {
+    @apply text-lg;
+  }
+  [data-reader][data-size='xl'] [data-column] {
+    @apply text-xl;
+  }
+  [data-reader][data-size='2xl'] [data-column] {
+    @apply text-2xl;
+  }
+  [data-reader][data-size='3xl'] [data-column] {
+    @apply text-3xl;
+  }
+
+  [data-reader][data-spacing='tight'] [data-column] {
+    @apply leading-snug;
+  }
+  [data-reader][data-spacing='normal'] [data-column] {
+    @apply leading-relaxed;
+  }
+  [data-reader][data-spacing='loose'] [data-column] {
+    @apply leading-loose;
+  }
+
+  [data-reader][data-font='serif'] [data-column] {
+    @apply font-serif;
+  }
+
+  [data-column] {
+    @apply mx-auto w-full pt-2 pb-16 wrap-anywhere;
+    padding-inline: max(var(--column-inset), env(safe-area-inset-left))
+      max(var(--column-inset), env(safe-area-inset-right));
+  }
+  [data-reader][data-width='narrow'] [data-column] {
+    @apply max-w-md;
+    --column-inset: calc(var(--spacing) * 8);
+  }
+  [data-reader][data-width='medium'] [data-column] {
+    @apply max-w-xl;
+    --column-inset: calc(var(--spacing) * 5);
+  }
+  [data-reader][data-width='wide'] [data-column] {
+    @apply max-w-3xl;
+    --column-inset: calc(var(--spacing) * 3);
+  }
+
+  [data-column] h1 {
+    font-size: 1.5em;
+    line-height: 1.25;
+  }
+  [data-column] h2 {
+    font-size: 1.25em;
+    line-height: 1.3;
+  }
+
+  [data-probe] {
+    block-size: 0;
+    overflow: hidden;
+    visibility: hidden;
+  }
+  [data-probe] > span {
+    display: inline-block;
+    padding-inline-start: var(--reader-indent);
+    white-space: nowrap;
+  }
+
+  [data-depth] {
+    display: block;
+    padding-inline-start: calc((var(--depth) + 1) * var(--reader-indent));
+    text-indent: calc(-1 * var(--reader-indent));
+  }
+  [data-depth='0'] {
+    --depth: 0;
+  }
+  [data-depth='1'] {
+    --depth: 1;
+  }
+  [data-depth='2'] {
+    --depth: 2;
+  }
+  [data-depth='3'] {
+    --depth: 3;
+  }
+
+  [data-colors='on'] :is([data-role='noun'], [data-role='pronoun']) {
+    color: var(--color-pos-noun);
+  }
+  [data-colors='on'] [data-role='verb'] {
+    color: var(--color-pos-verb);
+  }
+  [data-colors='on'] :is([data-role='adjective'], [data-role='number']) {
+    color: var(--color-pos-adjective);
+  }
+  [data-colors='on'] [data-role='adverb'] {
+    color: var(--color-pos-adverb);
+  }
+  [data-colors='on']
+    :is(
+      [data-role='determiner'],
+      [data-role='preposition'],
+      [data-role='conjunction']
+    ) {
+    color: var(--color-pos-function);
+  }
+  [data-colors='on'] [data-role='negation'] {
+    color: var(--color-pos-negation);
   }
 }

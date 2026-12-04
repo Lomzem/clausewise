@@ -1,0 +1,317 @@
+<script lang="ts">
+  import { flushSync, untrack } from 'svelte';
+  import { SvelteMap } from 'svelte/reactivity';
+  import { Button } from '#lib/components/ui/button/index.js';
+  import { Skeleton } from '#lib/components/ui/skeleton/index.js';
+  import type { Doc } from '#lib/document.js';
+  import type { Line } from '#lib/layout/lines.js';
+  import { Layouter } from './layouter';
+  import { fitOptions, SAMPLE } from './measure';
+  import type { Viewport } from './schedule';
+  import { loadSettings, saveSettings, type Settings } from './settings';
+  import SettingsSheet from './settings-sheet.svelte';
+  import { textRuns } from './text-runs';
+
+  let {
+    title,
+    doc,
+    onclose
+  }: { title: string; doc: Doc | undefined; onclose: () => void } = $props();
+
+  let settings = $state(loadSettings());
+  const rows = new SvelteMap<number, readonly Line[]>();
+  const paragraphs: HTMLElement[] = [];
+  let header = $state<HTMLElement | null>(null);
+  let column = $state<HTMLElement | null>(null);
+  let contentBox = $state<HTMLElement | null>(null);
+  let probe = $state<HTMLElement | null>(null);
+
+  const offsets = $derived.by(() => {
+    let next = 0;
+    return (doc?.sections ?? []).map((section) => {
+      const start = next;
+      next += section.paragraphs.length;
+      return start;
+    });
+  });
+
+  const firstEndingBelow = (y: number) => {
+    let low = 0;
+    let high = paragraphs.length;
+    while (low < high) {
+      const middle = (low + high) >> 1;
+      if (paragraphs[middle]!.getBoundingClientRect().bottom > y) high = middle;
+      else low = middle + 1;
+    }
+    return low;
+  };
+
+  const readingLine = () => header?.getBoundingClientRect().bottom ?? 0;
+
+  const viewport = (): Viewport => {
+    const height = innerHeight;
+    return {
+      start: firstEndingBelow(-height),
+      top: firstEndingBelow(readingLine()),
+      end: Math.min(paragraphs.length, firstEndingBelow(2 * height) + 1)
+    };
+  };
+
+  type Place = {
+    readonly index: number;
+    readonly offset: number;
+    readonly top: number;
+    readonly width: number;
+  };
+
+  type Characters = {
+    readonly nodes: readonly Node[];
+    readonly starts: readonly number[];
+    readonly offsets: Uint32Array;
+  };
+
+  const indexCharacters = (paragraph: HTMLElement): Characters => {
+    const nodes: Node[] = [];
+    const starts: number[] = [];
+    const offsets = new Uint32Array(paragraph.textContent?.length ?? 0);
+    let count = 0;
+    const walker = document.createTreeWalker(paragraph, NodeFilter.SHOW_TEXT);
+    for (
+      let node = walker.nextNode();
+      node !== null;
+      node = walker.nextNode()
+    ) {
+      nodes.push(node);
+      starts.push(count);
+      const text = node.textContent ?? '';
+      for (let at = 0; at < text.length; at += 1)
+        if (text[at]!.trim() !== '') {
+          offsets[count] = at;
+          count += 1;
+        }
+    }
+    return { nodes, starts, offsets: offsets.subarray(0, count) };
+  };
+
+  const indexes: (Characters | undefined)[] = [];
+
+  const characters = (index: number, paragraph: HTMLElement) => {
+    indexes[index] ??= indexCharacters(paragraph);
+    return indexes[index];
+  };
+
+  const characterBox = (
+    paragraph: HTMLElement,
+    { nodes, starts, offsets }: Characters,
+    offset: number
+  ) => {
+    if (offsets.length === 0) return paragraph.getBoundingClientRect();
+    const at = Math.min(offset, offsets.length - 1);
+    let low = 0;
+    let high = nodes.length - 1;
+    while (low < high) {
+      const middle = (low + high + 1) >> 1;
+      if (starts[middle]! <= at) low = middle;
+      else high = middle - 1;
+    }
+    const range = document.createRange();
+    range.setStart(nodes[low]!, offsets[at]!);
+    range.setEnd(nodes[low]!, offsets[at]! + 1);
+    return range.getBoundingClientRect();
+  };
+
+  const contentWidth = () => contentBox?.getBoundingClientRect().width;
+
+  const capture = (): Place | undefined => {
+    const line = readingLine();
+    const index = firstEndingBelow(line);
+    const paragraph = paragraphs[index];
+    const width = contentWidth();
+    if (paragraph === undefined || width === undefined) return undefined;
+    const all = characters(index, paragraph);
+    let low = 0;
+    let high = Math.max(0, all.offsets.length - 1);
+    while (low < high) {
+      const middle = (low + high) >> 1;
+      if (characterBox(paragraph, all, middle).bottom > line) high = middle;
+      else low = middle + 1;
+    }
+    return {
+      index,
+      offset: low,
+      top: characterBox(paragraph, all, low).top,
+      width
+    };
+  };
+
+  let place: Place | undefined;
+  let unscrolled = 0;
+
+  const restore = ({ index, offset, top }: Place) => {
+    const paragraph = paragraphs[index];
+    if (paragraph === undefined) return;
+    const shift =
+      characterBox(paragraph, characters(index, paragraph), offset).top -
+      top +
+      unscrolled;
+    const from = scrollY;
+    scrollBy(0, shift);
+    const rest = shift - (scrollY - from);
+    unscrolled = Math.abs(rest) < 1 ? rest : 0;
+  };
+
+  const placeBeforeReflow = () =>
+    place !== undefined && place.width !== contentWidth() ? place : capture();
+
+  const keepPlace = (change: () => void) => {
+    const before = placeBeforeReflow();
+    change();
+    flushSync();
+    if (before !== undefined) restore(before);
+    place = capture();
+  };
+
+  let remembering = 0;
+
+  const rememberPlace = () => {
+    if (remembering !== 0) return;
+    remembering = requestAnimationFrame(() => {
+      remembering = 0;
+      if (place === undefined || place.width === contentWidth())
+        place = capture();
+    });
+  };
+
+  const changeSettings = (next: Settings) => {
+    keepPlace(() => (settings = next));
+    saveSettings(next);
+  };
+
+  const measure = (column: HTMLElement, probe: HTMLElement) => {
+    const box = getComputedStyle(column);
+    const indentPx = Number.parseFloat(
+      getComputedStyle(probe).paddingInlineStart
+    );
+    return fitOptions({
+      columnPx:
+        column.clientWidth -
+        Number.parseFloat(box.paddingInlineStart) -
+        Number.parseFloat(box.paddingInlineEnd),
+      samplePx: probe.getBoundingClientRect().width - indentPx,
+      indentPx
+    });
+  };
+
+  $effect(() => {
+    if (
+      doc === undefined ||
+      column === null ||
+      contentBox === null ||
+      probe === null
+    )
+      return;
+    const [measured, box, sample] = [column, contentBox, probe];
+    const texts = doc.sections.flatMap((section) => section.paragraphs);
+    untrack(() => rows.clear());
+    indexes.length = 0;
+    const layouter = new Layouter(texts, viewport, (laidOut) =>
+      keepPlace(() => {
+        for (const [index, lines] of laidOut) {
+          indexes[index] = undefined;
+          if (lines === null) rows.delete(index);
+          else rows.set(index, lines);
+        }
+      })
+    );
+    const fontsLoaded = document.fonts.ready;
+    let live = true;
+    const widths = new WeakMap<Element, number>();
+    const observer = new ResizeObserver((entries) => {
+      let resized = false;
+      for (const { target, contentRect } of entries) {
+        resized ||= widths.get(target) !== contentRect.width;
+        widths.set(target, contentRect.width);
+      }
+      if (!resized) return;
+      keepPlace(() => {});
+      void fontsLoaded.then(() => {
+        if (live) layouter.fit(measure(measured, sample));
+      });
+    });
+    observer.observe(box);
+    observer.observe(sample);
+    return () => {
+      live = false;
+      cancelAnimationFrame(remembering);
+      remembering = 0;
+      observer.disconnect();
+      layouter.stop();
+    };
+  });
+</script>
+
+<svelte:window onscroll={rememberPlace} />
+
+<div
+  data-reader
+  data-size={settings.size}
+  data-spacing={settings.spacing}
+  data-width={settings.width}
+  data-font={settings.font}
+  data-colors={settings.colors ? 'on' : 'off'}
+  class="min-h-svh"
+>
+  <header
+    bind:this={header}
+    class="sticky top-0 z-10 flex items-center justify-between bg-background px-2 py-1"
+  >
+    <Button variant="ghost" size="lg" onclick={onclose}>Close</Button>
+    <SettingsSheet {settings} onchange={changeSettings} />
+  </header>
+  <main bind:this={column} data-column>
+    <div bind:this={contentBox} data-probe aria-hidden="true">
+      <span bind:this={probe}>{SAMPLE}</span>
+    </div>
+    {#if doc === undefined}
+      <article aria-busy="true" class="flex flex-col gap-4">
+        {#if title !== ''}
+          <h1 class="font-semibold tracking-tight">{title}</h1>
+        {/if}
+        <div class="flex flex-col gap-2">
+          <div class="grid h-4 w-full"><Skeleton /></div>
+          <div class="grid h-4 w-full"><Skeleton /></div>
+          <div class="grid h-4 w-11/12"><Skeleton /></div>
+          <div class="grid h-4 w-2/3"><Skeleton /></div>
+        </div>
+      </article>
+    {:else}
+      <article class="flex flex-col gap-4">
+        {#if doc.origin.kind !== 'text'}
+          <h1 class="font-semibold tracking-tight">{doc.title}</h1>
+        {/if}
+        {#each doc.sections as section, at (at)}
+          <section class="flex flex-col gap-3">
+            {#if section.title !== undefined}
+              <h2 class="font-semibold tracking-tight">{section.title}</h2>
+            {/if}
+            {#each section.paragraphs as text, within (within)}
+              {@const index = offsets[at]! + within}
+              {@const lines = rows.get(index)}
+              <p
+                bind:this={paragraphs[index]}
+                data-rows={lines === undefined ? undefined : ''}
+              >
+                {#if lines === undefined}{#each textRuns(text) as run, part (part)}{run}{/each}{:else}{#each lines as line, row (row)}<span
+                      data-depth={line.depth}
+                      >{#each line.tokens as token, word (word)}<span
+                          data-role={token.role}>{token.text}</span
+                        >{token.spaceAfter ? ' ' : ''}{/each}</span
+                    >{/each}{/if}
+              </p>
+            {/each}
+          </section>
+        {/each}
+      </article>
+    {/if}
+  </main>
+</div>
