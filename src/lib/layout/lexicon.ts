@@ -2,7 +2,7 @@ const words = (list: string): ReadonlySet<string> =>
   new Set(list.trim().split(/\s+/u));
 
 export const abbreviations = words(`
-  mr mrs ms dr prof st jr sr rev hon gen col capt lt sgt mt vs etc inc ltd co
+  mr mrs ms dr prof st jr sr rev hon gen col capt lt sgt mt vs etc inc ltd co esq
   fig figs vol vols pp cf approx dept est jan feb mar apr jun jul aug
   sep sept oct nov dec
 `);

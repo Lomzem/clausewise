@@ -460,6 +460,26 @@ We kept the new one,
 `
   },
   {
+    id: 'appositive-proper-name',
+    tier: 'must',
+    text: 'My brother, Tom, lives here.',
+    expected: layout`
+My brother,
+  Tom,
+lives here.
+`
+  },
+  {
+    id: 'appositive-before-a-prepositional-phrase',
+    tier: 'must',
+    text: 'I met John, the baker, at noon.',
+    expected: layout`
+I met John,
+  the baker,
+at noon.
+`
+  },
+  {
     id: 'appositive',
     tier: 'must',
     text: 'My brother, a doctor in Boston, visits every summer.',

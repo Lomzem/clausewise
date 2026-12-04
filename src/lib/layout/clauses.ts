@@ -446,7 +446,10 @@ export const analyzeSentence = (tokens: Tokens): SentenceAnalysis => {
     const start = comma + 1;
     if (tokens[comma - 1]?.role !== 'noun') return false;
     const first = tokens[start];
-    if (!first || !appositiveDeterminers.has(first.lower)) return false;
+    const properName =
+      first?.role === 'noun' && /^\p{Lu}.*[^.]$/u.test(first.text);
+    if (!first || (!appositiveDeterminers.has(first.lower) && !properName))
+      return false;
     const end = phraseEnd(start);
     if (hasVerb(start, end)) return false;
     const closing = tokens[end];
@@ -454,7 +457,7 @@ export const analyzeSentence = (tokens: Tokens): SentenceAnalysis => {
     if (closing.text !== ',') return false;
     const next = tokens[end + 1];
     if (!next || next.lower === 'and' || next.lower === 'or') return false;
-    return hasVerb(end + 1, phraseEnd(end + 1));
+    return next.role === 'preposition' || hasVerb(end + 1, phraseEnd(end + 1));
   };
 
   const handlePunctuation = (at: number): void => {
