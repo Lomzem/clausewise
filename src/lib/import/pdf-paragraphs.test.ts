@@ -103,3 +103,52 @@ test('starts a new paragraph on a new page after a finished sentence', () => {
 test('returns nothing for pages without text', () => {
   expect(paragraphsFromPages([[], [line('   ', 700)]])).toEqual([]);
 });
+
+test('keeps a short numbered heading that opens each page', () => {
+  const bodies = [
+    'Members meet in May.',
+    'Votes need a quorum.',
+    'Terms last two years.'
+  ];
+  const pages = bodies.map((body, index) => [
+    line(`Section ${String(index + 1)}`, 760, { width: 60, fontSize: 14 }),
+    ...runningText([body], 700)
+  ]);
+  expect(paragraphsFromPages(pages)).toEqual([
+    'Section 1',
+    'Members meet in May.',
+    'Section 2',
+    'Votes need a quorum.',
+    'Section 3',
+    'Terms last two years.'
+  ]);
+});
+
+test('drops only whole page-number lines, not words made of numeral letters', () => {
+  const pages = [
+    [
+      line('I', 760, { width: 5, fontSize: 14 }),
+      ...runningText(['Call me', 'by my name.'], 700),
+      line('iv', 40, { x: 300, width: 10 })
+    ],
+    [
+      ...runningText(['The war was long and'], 700),
+      line('civil', 688, { width: 20 })
+    ],
+    [
+      line('Page XII', 760, { x: 300, width: 40 }),
+      ...runningText(['conflict ended.'], 700),
+      line('12', 40, { x: 300, width: 10 })
+    ],
+    [
+      ...runningText(['Peace came.'], 700),
+      line('page 3 of 10', 40, { x: 300, width: 50 })
+    ]
+  ];
+  expect(paragraphsFromPages(pages)).toEqual([
+    'I',
+    'Call me by my name.',
+    'The war was long and civil conflict ended.',
+    'Peace came.'
+  ]);
+});

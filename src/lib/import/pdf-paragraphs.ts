@@ -22,7 +22,11 @@ const INDENT = 0.8;
 const SHORT_LINE = 4;
 const FALLBACK_LEADING = 1.2;
 const SENTENCE_END = /[.!?:;"”’)\]]$/;
-const PAGE_NUMBER = /^\(?(page\s+)?[\divxlc]+(\s+of\s+\d+)?\)?$/i;
+const PAGE_NUMBER = /^\(?(page\s+)?([a-z]+|\d+)(\s+of\s+\d+)?\)?$/i;
+const ROMAN_NUMERAL =
+  /^(?=[mdclxvi])m{0,3}(cm|cd|d?c{0,3})(xc|xl|l?x{0,3})(ix|iv|v?i{0,3})$/;
+const ROMAN_PAGE_MAX = 6;
+const TITLE_WORDS = 2;
 const EDGE_LINES = 3;
 const REPEATING_MIN_PAGES = 3;
 
@@ -65,12 +69,20 @@ const median = (values: readonly number[]) => {
   return sorted[Math.floor(sorted.length / 2)];
 };
 
-const marginKey = (text: string) =>
-  text
-    .toLowerCase()
-    .replace(/\b[ivxlc]+\b|\d+/g, '')
-    .replace(/\s+/g, ' ')
-    .trim();
+const isPageNumber = (text: string) => {
+  const [, page, number = ''] = PAGE_NUMBER.exec(text) ?? [];
+  if (/^\d+$/.test(number)) return true;
+  const numeral = page === undefined ? number : number.toLowerCase();
+  return numeral.length <= ROMAN_PAGE_MAX && ROMAN_NUMERAL.test(numeral);
+};
+
+const marginKey = (text: string) => {
+  const lower = text.toLowerCase();
+  const words = lower.replace(/\d+/g, ' ').match(/\p{L}+/gu) ?? [];
+  const withoutPageNumbers =
+    words.length >= TITLE_WORDS ? lower.replace(/\d+/g, ' # ') : lower;
+  return withoutPageNumbers.replace(/\s+/g, ' ').trim();
+};
 
 const withoutMargins = (pages: readonly Line[][]): Line[][] => {
   const counts = new Map<string, number>();
@@ -85,7 +97,7 @@ const withoutMargins = (pages: readonly Line[][]): Line[][] => {
   const threshold = Math.max(REPEATING_MIN_PAGES, pages.length / 2);
   const isMargin = (line: Line | undefined) =>
     line !== undefined &&
-    (PAGE_NUMBER.test(line.text) ||
+    (isPageNumber(line.text) ||
       (counts.get(marginKey(line.text)) ?? 0) >= threshold);
   return pages.map((lines) => {
     const body = [...lines];
