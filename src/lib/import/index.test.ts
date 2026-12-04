@@ -351,6 +351,18 @@ describe('link', () => {
     });
   });
 
+  test('fails with NotAnArticle for a direct HTML response with no body', async () => {
+    route = () =>
+      new Response(null, {
+        status: 200,
+        headers: { 'Content-Type': 'text/html' }
+      });
+    expect(await failure(link)).toEqual({
+      tag: 'NotAnArticle',
+      message: 'This page has no article to read.'
+    });
+  }, 2_000);
+
   test('fails with FetchFailed when the Worker is unreachable', async () => {
     route = corsBlocked;
     expect(await failure(link)).toEqual({

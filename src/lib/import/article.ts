@@ -50,9 +50,10 @@ const discardBody = (response: Response) =>
 
 const readHtml = <E>(response: Response, onError: () => E) =>
   Effect.gen(function* () {
+    if (response.body === null) return '';
+    const { body } = response;
     const bytes = yield* Effect.tryPromise({
-      try: () =>
-        readCapped(response.body ?? new ReadableStream(), MAX_PAGE_BYTES),
+      try: () => readCapped(body, MAX_PAGE_BYTES),
       catch: onError
     });
     if (bytes === undefined) return yield* tooLarge();

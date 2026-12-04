@@ -4,6 +4,7 @@ const PDF_MAGIC = Uint8Array.of(0x25, 0x50, 0x44, 0x46, 0x2d);
 const ZIP_MAGIC = Uint8Array.of(0x50, 0x4b, 0x03, 0x04);
 const MIMETYPE_NAME = new TextEncoder().encode('mimetype');
 const EPUB_MIMETYPE = new TextEncoder().encode('application/epub+zip');
+const NEXT_RECORD = ZIP_MAGIC.subarray(0, 2);
 const LOCAL_HEADER_BYTES = 30;
 const STORED = 0;
 
@@ -20,7 +21,8 @@ const startsWithEpubMimetype = (bytes: Uint8Array) => {
     header.getUint16(8, true) === STORED &&
     nameLength === MIMETYPE_NAME.length &&
     matchesAt(bytes, MIMETYPE_NAME, LOCAL_HEADER_BYTES) &&
-    matchesAt(bytes, EPUB_MIMETYPE, dataStart)
+    matchesAt(bytes, EPUB_MIMETYPE, dataStart) &&
+    matchesAt(bytes, NEXT_RECORD, dataStart + EPUB_MIMETYPE.length)
   );
 };
 
