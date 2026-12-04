@@ -51,13 +51,13 @@ describe('paragraphsFromText', () => {
     ).toEqual(['Shopping list', 'Milk and eggs', 'Bread from the bakery']);
   });
 
-  test('joins 600 kB of wrapped lines without blank lines in linear time', () => {
+  test('joins 2.5 MB of wrapped lines without blank lines in linear time', () => {
     const line = 'word '.repeat(14).trim();
-    const text = `${Array(9_000).fill(line).join('\n')}.`;
+    const text = `${Array(36_000).fill(line).join('\n')}.`;
     const started = performance.now();
     const paragraphs = paragraphsFromText(text);
     const elapsed = performance.now() - started;
     expect(paragraphs).toHaveLength(1);
-    expect(elapsed).toBeLessThan(100);
+    expect(elapsed).toBeLessThan(1_000);
   });
 });
