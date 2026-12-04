@@ -2,6 +2,7 @@ import { expect, test } from 'bun:test';
 import { readFileSync } from 'node:fs';
 import { strToU8, zipSync } from 'fflate';
 import { detectFormat } from './signature';
+import { deflateBomb, MIMETYPE, rawZip, zip } from './test-files';
 
 const fixture = (name: string) =>
   new Uint8Array(
@@ -34,4 +35,23 @@ test('rejects bytes that are not valid UTF-8 or contain NUL', () => {
   expect(
     detectFormat(new Uint8Array([0x89, 0x50, 0x4e, 0x47, 0x0d]))
   ).toBeUndefined();
+});
+
+test('detects EPUB only by a stored mimetype entry at the start of the ZIP', () => {
+  const chapter = { name: 'OEBPS/a.xhtml', data: '<html/>' };
+  expect(detectFormat(zip([MIMETYPE, chapter]))).toBe('epub');
+  expect(detectFormat(zip([{ ...MIMETYPE, stored: false }, chapter]))).toBe(
+    undefined
+  );
+  expect(detectFormat(zip([chapter, MIMETYPE]))).toBeUndefined();
+});
+
+test('reads the mimetype without inflating any entry', () => {
+  const size = 250 * 1024 * 1024;
+  const bomb = rawZip([
+    { name: 'mimetype', method: 8, data: deflateBomb(size), originalSize: size }
+  ]);
+  const start = performance.now();
+  expect(detectFormat(bomb)).toBeUndefined();
+  expect(performance.now() - start).toBeLessThan(100);
 });

@@ -1,13 +1,16 @@
 import { Effect } from 'effect';
-import { unzipSync, type Unzipped } from 'fflate';
+import { Unzip, UnzipPassThrough } from 'fflate';
 import type { Doc, Section } from '#lib/document.js';
 import { blocksOf } from './blocks';
 import { readingOrder, type ManifestItem, type SpineRef } from './epub-package';
 import { MalformedEpub, ProtectedEpub, TooLarge } from './errors';
+import { readCapped } from './stream';
 import { elementsByName, parseMarkup } from './xml';
 
 const MAX_DECOMPRESSED_BYTES = 200 * 1024 * 1024;
 const MARKUP_ENTRY = /(\.(x?html?|xml|opf|ncx)|^mimetype)$/i;
+const STORED = 0;
+const DEFLATED = 8;
 const CONTAINER = 'META-INF/container.xml';
 const ENCRYPTION = 'META-INF/encryption.xml';
 const FONT_OBFUSCATION = new Set([
@@ -20,34 +23,72 @@ const malformed = () =>
     message: "This EPUB is damaged and can't be opened."
   });
 
+const tooLarge = () =>
+  new TooLarge({ message: 'This EPUB is too large to open.' });
+
+class DeflatedPassThrough extends UnzipPassThrough {
+  static override compression = DEFLATED;
+}
+
+interface CompressedEntry {
+  readonly method: number;
+  readonly chunks: Uint8Array<ArrayBuffer>[];
+}
+
+const splitMarkupEntries = (bytes: Uint8Array) => {
+  const entries = new Map<string, CompressedEntry>();
+  const unzip = new Unzip((file) => {
+    if (!MARKUP_ENTRY.test(file.name)) return;
+    const chunks: Uint8Array<ArrayBuffer>[] = [];
+    entries.set(file.name, { method: file.compression, chunks });
+    file.ondata = (error, chunk) => {
+      if (error) throw error;
+      chunks.push(chunk.slice());
+    };
+    file.start();
+  });
+  unzip.register(DeflatedPassThrough);
+  unzip.push(bytes, true);
+  return entries;
+};
+
+const contentsOf = ({ method, chunks }: CompressedEntry) => {
+  const stream = new Blob(chunks).stream();
+  if (method === STORED) return stream;
+  if (method === DEFLATED) {
+    return stream.pipeThrough(new DecompressionStream('deflate-raw'));
+  }
+  throw new Error(`ZIP method ${String(method)} is not supported`);
+};
+
 const readMarkupEntries = (bytes: Uint8Array) =>
   Effect.gen(function* () {
-    let total = 0;
-    const entries = yield* Effect.try({
-      try: () =>
-        unzipSync(bytes, {
-          filter: (entry) => {
-            if (!MARKUP_ENTRY.test(entry.name)) return false;
-            total += entry.originalSize;
-            return total <= MAX_DECOMPRESSED_BYTES;
-          }
-        }),
+    const compressed = yield* Effect.try({
+      try: () => splitMarkupEntries(bytes),
       catch: malformed
     });
-    if (total > MAX_DECOMPRESSED_BYTES) {
-      return yield* new TooLarge({
-        message: 'This EPUB is too large to open. Choose a book under 200 MB.'
+    const entries: Record<string, Uint8Array> = {};
+    let budget = MAX_DECOMPRESSED_BYTES;
+    for (const [name, entry] of compressed) {
+      const data = yield* Effect.tryPromise({
+        try: () => readCapped(contentsOf(entry), budget),
+        catch: malformed
       });
+      if (data === undefined) return yield* tooLarge();
+      budget -= data.byteLength;
+      entries[name] = data;
     }
     return entries;
   });
 
-const textOf = (entries: Unzipped, path: string) => {
+type Entries = Readonly<Record<string, Uint8Array>>;
+
+const textOf = (entries: Entries, path: string) => {
   const bytes = entries[path];
   return bytes && new TextDecoder().decode(bytes);
 };
 
-const isProtected = (entries: Unzipped) => {
+const isProtected = (entries: Entries) => {
   const text = textOf(entries, ENCRYPTION);
   const document = text && parseMarkup(text, 'application/xml');
   if (!document) return false;
@@ -56,14 +97,14 @@ const isProtected = (entries: Unzipped) => {
   );
 };
 
-const readXml = (entries: Unzipped, path: string) =>
+const readXml = (entries: Entries, path: string) =>
   Effect.gen(function* () {
     const text = textOf(entries, path);
     const document = text && parseMarkup(text, 'application/xml');
     return document || (yield* malformed());
   });
 
-const readPackage = (entries: Unzipped) =>
+const readPackage = (entries: Entries) =>
   Effect.gen(function* () {
     const container = yield* readXml(entries, CONTAINER);
     const opfPath = elementsByName(container, 'rootfile')[0]?.getAttribute(
