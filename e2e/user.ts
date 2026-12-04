@@ -102,7 +102,7 @@ export class User {
     await target.tap();
   }
 
-  async tapAndPasteFromCallout(target: Locator) {
+  async tapAndAnswerPasteCallout(target: Locator) {
     await this.tap(target);
     this.#taps += 1;
   }
@@ -114,22 +114,8 @@ export class User {
     await this.page.keyboard.press('ControlOrMeta+V');
   }
 
-  async pasteOverAll(field: Locator) {
-    await this.#reach(field);
-    this.#taps += 3;
-    await field.selectText();
-    await this.page.keyboard.press('ControlOrMeta+V');
-  }
-
   async reviewFromStart(field: Locator) {
     await field.press('ControlOrMeta+Home');
-  }
-
-  async eraseAll(field: Locator) {
-    await this.#reach(field);
-    this.#taps += 3;
-    await field.selectText();
-    await this.page.keyboard.press('Backspace');
   }
 
   async chooseFile(

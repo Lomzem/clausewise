@@ -20,7 +20,7 @@ export const sourceKey = async (
 ): Promise<DocKey | undefined> => {
   switch (source.kind) {
     case 'text':
-      return `text:${await sha256(new TextEncoder().encode(source.text))}` as DocKey;
+      return `text:${await sha256(new TextEncoder().encode(source.text.trim()))}` as DocKey;
     case 'link': {
       const url = parseLink(source.url);
       return url && linkKey(url);

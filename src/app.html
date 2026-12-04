@@ -28,6 +28,29 @@
     <meta name="apple-mobile-web-app-capable" content="yes" />
     <meta name="apple-mobile-web-app-title" content="clausewise" />
     <meta name="apple-mobile-web-app-status-bar-style" content="default" />
+    <script>
+      (() => {
+        const early = { choice: undefined, pasted: undefined };
+        const take = (event) => {
+          const target =
+            event.target instanceof Element
+              ? event.target.closest('[data-choice]')
+              : null;
+          if (target === null) return;
+          event.stopImmediatePropagation();
+          early.choice = target.dataset.choice;
+          if (early.choice === 'paste') {
+            early.pasted = navigator.clipboard?.readText();
+            early.pasted?.catch(() => {});
+          }
+          if (early.choice === 'file')
+            document.querySelector('input[type="file"]')?.click();
+        };
+        addEventListener('click', take, true);
+        early.stop = () => removeEventListener('click', take, true);
+        window.clausewiseEarly = early;
+      })();
+    </script>
     %sveltekit.head%
   </head>
   <body data-sveltekit-preload-data="hover">

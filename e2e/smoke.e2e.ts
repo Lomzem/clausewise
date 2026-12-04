@@ -7,7 +7,7 @@ test('home page offers imports, links its manifest, and works offline', async ({
 }) => {
   await page.goto('./');
   await expect(page).toHaveTitle('clausewise');
-  await expect(page.getByRole('button', { name: 'Paste text' })).toBeVisible();
+  await expect(page.getByRole('button', { name: 'Paste' })).toBeVisible();
 
   const manifestUrl = await page
     .locator('link[rel="manifest"]')
@@ -26,5 +26,5 @@ test('home page offers imports, links its manifest, and works offline', async ({
 
   await context.setOffline(true);
   await page.reload();
-  await expect(page.getByRole('button', { name: 'Paste text' })).toBeVisible();
+  await expect(page.getByRole('button', { name: 'Paste' })).toBeVisible();
 });
