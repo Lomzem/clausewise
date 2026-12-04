@@ -12,6 +12,10 @@ const SHORT = [
   'She did not answer the letter that arrived on Monday, although she had read it twice before lunch.',
   'Holmes, who had been sitting quietly by the fire, rose and walked slowly to the window.'
 ].join('\n\n');
+const HANDOFF = [
+  'The letter came on Tuesday, and nobody in the house would open it.',
+  'By evening the fog had lifted, so they walked down to the river together.'
+].join('\n\n');
 const SHEET_TEXT = [
   'Text settings',
   'Text size',
@@ -293,6 +297,34 @@ test('rotating the phone lays the rows out again for the wider column', async ({
   await expect.poll(() => longestRow(page)).toBeGreaterThan(portrait * 1.2);
   await laidOut(page);
   expect(await wrappedRows(page)).toEqual([]);
+});
+
+test('a text handed off into an open reader lays out and takes settings', async ({
+  page
+}) => {
+  await openText(page, 'chapter.txt', CHAPTER);
+  await laidOut(page);
+  await scrollToMiddle(page);
+  await page.evaluate(
+    (text) => (location.hash = `#text=${encodeURIComponent(text)}`),
+    HANDOFF
+  );
+  await expect(paragraphs(page)).toHaveCount(2);
+  await laidOut(page);
+  expect(await visibleLines(article(page))).toEqual(
+    await rows(page).allInnerTexts()
+  );
+
+  const size = () =>
+    paragraphs(page)
+      .first()
+      .evaluate((element) =>
+        Number.parseFloat(getComputedStyle(element).fontSize)
+      );
+  const before = await size();
+  const sheet = await openSettings(page);
+  await sheet.getByRole('button', { name: 'Larger text' }).click();
+  expect(await size()).toBeGreaterThan(before);
 });
 
 test('the settings sheet changes type live, keeps the reading place, and remembers the choices', async ({

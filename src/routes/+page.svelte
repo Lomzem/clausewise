@@ -28,7 +28,7 @@
   let fileInput = $state<HTMLInputElement | null>(null);
   let textArea = $state<HTMLTextAreaElement | null>(null);
   let linkInput = $state<HTMLInputElement | null>(null);
-  let attempt = 0;
+  let attempt = $state(0);
 
   const pendingTitle = (source: Source) => {
     switch (source.kind) {
@@ -171,9 +171,11 @@
     {/if}
   </main>
 {:else}
-  <Reader
-    title={view.kind === 'importing' ? view.title : view.doc.title}
-    doc={view.kind === 'reading' ? view.doc : undefined}
-    onclose={close}
-  />
+  {#key attempt}
+    <Reader
+      title={view.kind === 'importing' ? view.title : view.doc.title}
+      doc={view.kind === 'reading' ? view.doc : undefined}
+      onclose={close}
+    />
+  {/key}
 {/if}
