@@ -6,11 +6,12 @@ import {
   expect,
   test
 } from 'bun:test';
-import { handle, MAX_BODY_BYTES } from './handler';
+import { handle } from './handler';
 import worker from './index';
 
 const WORKER = 'https://clausewise-fetch.lawjaylee1.workers.dev/';
 const PAGES = 'https://lomzem.github.io';
+const FIVE_MIB = 5 * 1024 * 1024;
 
 const proxied = (target: string, init: RequestInit = {}) =>
   new Request(`${WORKER}?url=${encodeURIComponent(target)}`, {
@@ -84,8 +85,8 @@ const routes: Record<
   '/a.example/xhtml': () =>
     html('<p>x</p>', { 'Content-Type': 'application/xhtml+xml' }),
   '/a.example/missing': () => new Response('gone', { status: 404 }),
-  '/a.example/exactly-cap': () => html(stream(MAX_BODY_BYTES)),
-  '/a.example/over-cap': () => html(stream(MAX_BODY_BYTES + 1)),
+  '/a.example/exactly-cap': () => html(stream(FIVE_MIB)),
+  '/a.example/over-cap': () => html(stream(FIVE_MIB + 1)),
   '/a.example/windows-1252': () =>
     html(new Uint8Array([0x63, 0x61, 0x66, 0xe9]), {
       'Content-Type': 'text/html; charset=windows-1252'
@@ -297,15 +298,15 @@ describe('upstream fetch', () => {
     expect(response.status).toBe(200);
   });
 
-  test('accepts a page of exactly 5 MB', async () => {
+  test('accepts a page of exactly 5 MiB', async () => {
     const response = await worker.fetch(
       proxied('https://a.example/exactly-cap')
     );
     expect(response.status).toBe(200);
-    expect((await response.arrayBuffer()).byteLength).toBe(MAX_BODY_BYTES);
+    expect((await response.arrayBuffer()).byteLength).toBe(FIVE_MIB);
   });
 
-  test('rejects a page over 5 MB with 413', async () => {
+  test('rejects a page over 5 MiB with 413', async () => {
     const response = await worker.fetch(proxied('https://a.example/over-cap'));
     expect(response.status).toBe(413);
     await errorOf(response);

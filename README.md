@@ -8,7 +8,7 @@ This is the scaffold. Paste, blog URL, PDF, and EPUB input come in later release
 
 ## Blog fetch Worker
 
-Most blogs do not allow cross-origin reads, so the app imports articles through its own Cloudflare Worker at `https://clausewise-fetch.lawjaylee1.workers.dev/?url=<encoded URL>`. The Worker answers only requests from the app's origin. It fetches public `http(s)` pages without cookies or credentials, follows at most 5 redirects, and accepts only HTML up to 5 MB within 10 s. It returns the page as UTF-8 HTML with the final URL in `X-Final-URL`, or a JSON `{ "error": ... }` with a 4xx or 5xx status.
+Most blogs do not allow cross-origin reads, so the app imports articles through its own Cloudflare Worker at `https://clausewise-fetch.lawjaylee1.workers.dev/?url=<encoded URL>`. The Worker answers only requests from the app's origin. It fetches public `http(s)` pages without cookies or credentials, follows at most 5 redirects, and accepts only HTML up to 5 MiB within 10 s. It returns the page as UTF-8 HTML with the final URL in `X-Final-URL`, or a JSON `{ "error": ... }` with a 4xx or 5xx status.
 
 Privacy: the Worker sees each article URL you import. It stores nothing and keeps no logs beyond Cloudflare's defaults; Workers observability is off.
 

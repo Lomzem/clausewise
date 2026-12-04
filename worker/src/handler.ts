@@ -1,7 +1,7 @@
 import { checkUrl, type AllowedUrl } from './policy';
 
 export const UPSTREAM_TIMEOUT_MS = 10_000;
-export const MAX_BODY_BYTES = 5 * 1024 * 1024;
+const MAX_BODY_BYTES = 5 * 1024 * 1024;
 const MAX_REDIRECTS = 5;
 const PAGES_ORIGIN = 'https://lomzem.github.io';
 const DEV_HOSTS = new Set(['localhost', '127.0.0.1']);
