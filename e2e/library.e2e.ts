@@ -900,5 +900,7 @@ test('a text saved with its outer whitespace before keys ignored it stays one en
   await readPasted(page, padded);
   await expect(library(page)).toHaveCount(1);
   await readPasted(page, NOTES.rain);
+  await page.reload();
+  await expect(library(page).first()).toBeVisible();
   await expect(library(page)).toHaveCount(1);
 });

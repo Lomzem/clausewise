@@ -106,12 +106,12 @@
       const earlier = await fromLibrary((library) =>
         library.open(key, Date.now())
       );
-      if (earlier !== undefined)
-        return (
-          (await fromLibrary((library) =>
-            library.keep(key, requested, earlier.doc, Date.now())
-          )) ?? earlier
+      if (earlier !== undefined) {
+        await fromLibrary((library) =>
+          library.alias(requested, key, earlier.entry.id)
         );
+        return earlier;
+      }
     }
     return undefined;
   };
