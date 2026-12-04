@@ -72,6 +72,29 @@ test('an anchor whose save failed is saved again', async () => {
   ]);
 });
 
+test('after a failed save, returning to the last stored anchor saves it again', async () => {
+  const results = [true, false, true];
+  const saved: Anchor[] = [];
+  const saver = anchorSaver((anchor) => {
+    saved.push(anchor);
+    return Promise.resolve(results[saved.length - 1]!);
+  }, 500);
+  for (const anchor of [
+    { index: 4, offset: 9 },
+    { index: 7, offset: 2 },
+    { index: 4, offset: 9 }
+  ]) {
+    saver.note(anchor);
+    saver.flush();
+    await Promise.resolve();
+  }
+  expect(saved).toEqual([
+    { index: 4, offset: 9 },
+    { index: 7, offset: 2 },
+    { index: 4, offset: 9 }
+  ]);
+});
+
 test('a stored anchor needs two whole, non-negative counts', () => {
   expect(parseAnchor({ index: 3, offset: 0, top: 9 })).toEqual({
     index: 3,

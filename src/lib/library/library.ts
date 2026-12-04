@@ -240,15 +240,25 @@ export const open = (
     )
   );
 
+const touchLater = (saved: Saved, now: number) =>
+  transaction('readwrite', ({ entries }) => {
+    const current = entries.get(saved.entry.key);
+    current.onsuccess = () => {
+      if (parseEntry(current.result)?.id === saved.entry.id)
+        entries.put({ ...(current.result as object), opened: now });
+    };
+    return () => undefined;
+  });
+
 export const openSaved = (
   key: DocKey,
   now: number
 ): Effect.Effect<Saved | undefined, LibraryError> =>
-  transaction('readwrite', (stores) =>
-    readSaved(
-      stores,
-      key,
-      (saved) => saved && touch(stores.entries, saved, now)
+  transaction('readonly', (stores) =>
+    readSaved(stores, key, (saved) => saved)
+  ).pipe(
+    Effect.tap((saved) =>
+      saved === undefined ? Effect.void : Effect.ignore(touchLater(saved, now))
     )
   );
 
@@ -362,7 +372,16 @@ export const restore = (
     return () => restored;
   });
 
+export type Outcome<A> =
+  | { readonly ok: true; readonly value: A }
+  | { readonly ok: false; readonly error: LibraryError };
+
 export const run = <A>(
   effect: Effect.Effect<A, LibraryError>
-): Promise<A | undefined> =>
-  Effect.runPromise(effect.pipe(Effect.orElseSucceed(() => undefined)));
+): Promise<Outcome<A>> =>
+  Effect.runPromise(
+    Effect.match(effect, {
+      onSuccess: (value) => ({ ok: true, value }) as const,
+      onFailure: (error) => ({ ok: false, error }) as const
+    })
+  );

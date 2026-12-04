@@ -24,10 +24,12 @@
   import type {
     Entry as Listing,
     LibraryError,
+    Outcome,
     Removed,
     Saved
   } from '#lib/library/library.js';
-  import { shareOf, type Anchor } from '#lib/reader/anchor.js';
+  import { parseAnchor, shareOf, type Anchor } from '#lib/reader/anchor.js';
+  import { warmLayout } from '#lib/reader/layouter.js';
   import Reader from '#lib/reader/reader.svelte';
 
   type Entry = 'choose' | 'text' | 'link';
@@ -44,6 +46,9 @@
   const UNOPENABLE = "This couldn't be opened.";
   const UNREMOVABLE = "This couldn't be removed.";
   const UNRESTORABLE = "This couldn't be restored.";
+  const UNSAVED = "This couldn't be saved.";
+  const READING = 'clausewise:reading';
+  const NOT_LOADED = { ok: false, error: undefined } as const;
   const TOAST_MS = 5000;
   const ACCEPTED_FILES =
     '.pdf,application/pdf,.epub,application/epub+zip,.txt,text/plain';
@@ -83,20 +88,60 @@
 
   const fromLibrary = async <A>(
     use: (library: Library) => Effect.Effect<A, LibraryError>
-  ) => {
+  ): Promise<Outcome<A> | typeof NOT_LOADED> => {
     try {
       const loaded = (loadedLibrary ??=
         await import('#lib/library/library.js'));
       return await loaded.run(use(loaded));
     } catch {
-      return undefined;
+      return NOT_LOADED;
     }
   };
 
   const refreshList = async () => {
-    listed = (await fromLibrary((library) => library.list)) ?? listed;
+    const found = await fromLibrary((library) => library.list);
+    if (found.ok) listed = found.value;
     if (listed.length === 0) editing = false;
   };
+
+  const checkpoint = ({ entry: { key, id } }: Saved, place: Anchor) => {
+    try {
+      sessionStorage.setItem(READING, JSON.stringify({ key, id, ...place }));
+    } catch {
+      return;
+    }
+  };
+
+  const forgetCheckpoint = () => {
+    try {
+      sessionStorage.removeItem(READING);
+    } catch {
+      return;
+    }
+  };
+
+  const lastCheckpoint = () => {
+    try {
+      const stored: unknown = JSON.parse(sessionStorage.getItem(READING) ?? '');
+      if (typeof stored !== 'object' || stored === null) return undefined;
+      const { key, id } = stored as Record<string, unknown>;
+      const place = parseAnchor(stored);
+      return typeof key === 'string' &&
+        typeof id === 'string' &&
+        place !== undefined
+        ? { key: key as DocKey, id, place }
+        : undefined;
+    } catch {
+      return undefined;
+    }
+  };
+
+  const unsaved = (retry: () => void) =>
+    toast.error(UNSAVED, {
+      id: UNSAVED,
+      duration: TOAST_MS,
+      action: { label: 'Retry', onClick: retry }
+    });
 
   const keyOf = async (source: Source) => {
     try {
@@ -106,20 +151,22 @@
     }
   };
 
-  const openSaved = async (requested: DocKey, source: Source) => {
+  const openSaved = async (
+    requested: DocKey,
+    source: Source
+  ): Promise<Saved | undefined> => {
     const found = await fromLibrary((library) =>
       library.open(requested, Date.now())
     );
-    if (found !== undefined) return found;
+    if (found.ok && found.value !== undefined) return found.value;
     for (const key of await earlierKeys(source)) {
       const earlier = await fromLibrary((library) =>
         library.open(key, Date.now())
       );
-      if (earlier !== undefined) {
-        await fromLibrary((library) =>
-          library.alias(requested, key, earlier.entry.id)
-        );
-        return earlier;
+      if (earlier.ok && earlier.value !== undefined) {
+        const { id } = earlier.value.entry;
+        await fromLibrary((library) => library.alias(requested, key, id));
+        return earlier.value;
       }
     }
     return undefined;
@@ -127,6 +174,8 @@
 
   const read = (doc: Doc, saved: Saved | undefined) => {
     view = { kind: 'reading', doc, saved };
+    if (saved === undefined) forgetCheckpoint();
+    else checkpoint(saved, saved.place ?? { index: 0, offset: 0 });
   };
 
   const importOutcome = async (source: Source) => {
@@ -140,6 +189,7 @@
 
   const open = async (source: Source, cleared: () => void = () => {}) => {
     const current = ++attempt;
+    toast.dismiss(UNSAVED);
     view = { kind: 'importing', title: pendingTitle(source) };
     const requested = await keyOf(source);
     const existing =
@@ -155,20 +205,29 @@
       view = { kind: 'form', error: outcome.error.message };
       return;
     }
-    const kept =
-      requested === undefined
-        ? undefined
-        : await fromLibrary((library) =>
-            library.keep(
-              docKey(outcome.doc, requested),
-              requested,
-              outcome.doc,
-              Date.now()
-            )
-          );
+    if (requested === undefined) {
+      cleared();
+      return read(outcome.doc, undefined);
+    }
+    const { doc } = outcome;
+    const keep = () =>
+      fromLibrary((library) =>
+        library.keep(docKey(doc, requested), requested, doc, Date.now())
+      );
+    const kept = await keep();
     if (current !== attempt) return;
     cleared();
-    read(kept?.doc ?? outcome.doc, kept);
+    if (kept.ok) return read(kept.value.doc, kept.value);
+    read(doc, undefined);
+    const retry = async () => {
+      if (current !== attempt) return;
+      const again = await keep();
+      if (current !== attempt) return;
+      if (!again.ok) return unsaved(() => void retry());
+      if (again.value.doc === doc && view.kind === 'reading')
+        view = { ...view, saved: again.value };
+    };
+    unsaved(() => void retry());
   };
 
   const clearText = () => {
@@ -216,26 +275,70 @@
       library.openSaved(key, Date.now())
     );
     if (current !== attempt) return;
-    if (existing !== undefined) return read(existing.doc, existing);
+    if (existing.ok && existing.value !== undefined)
+      return read(existing.value.doc, existing.value);
     view = { kind: 'form', error: UNOPENABLE };
     void refreshList();
   };
 
+  const resume = async () => {
+    const last = lastCheckpoint();
+    if (last === undefined) return;
+    const current = ++attempt;
+    view = { kind: 'importing', title: '' };
+    const existing = await fromLibrary((library) =>
+      library.openSaved(last.key, Date.now())
+    );
+    if (current !== attempt) return;
+    if (existing.ok && existing.value?.entry.id === last.id)
+      return read(existing.value.doc, { ...existing.value, place: last.place });
+    if (existing.ok) forgetCheckpoint();
+    view = { kind: 'form' };
+  };
+
   const close = () => {
     attempt++;
+    forgetCheckpoint();
+    toast.dismiss(UNSAVED);
     view = { kind: 'form' };
     void refreshList();
   };
 
   const percent = (read: number) => `${String(Math.floor(read * 100))}%`;
 
-  const savePlace = ({ entry: { key, id }, doc }: Saved) => {
+  const savePlace = (saved: Saved) => {
+    const {
+      entry: { key, id },
+      doc
+    } = saved;
     const share = shareOf(doc);
-    return async (place: Anchor) =>
-      (await fromLibrary((library) =>
+    const reader = attempt;
+    let latest: Anchor | undefined;
+    let warned = false;
+    const save = async (place: Anchor): Promise<boolean> => {
+      latest = place;
+      if (reader === attempt) checkpoint(saved, place);
+      const written = await fromLibrary((library) =>
         library.savePlace(key, id, place, share(place))
-      )) ?? false;
+      );
+      if (written.ok) {
+        if (warned) toast.dismiss(UNSAVED);
+        warned = false;
+        return written.value;
+      }
+      if (!warned && reader === attempt) {
+        warned = true;
+        unsaved(() => {
+          warned = false;
+          if (reader === attempt && latest !== undefined) void save(latest);
+        });
+      }
+      return false;
+    };
+    return save;
   };
+
+  const onplace = $derived(opened && savePlace(opened));
 
   const focusHome = async (key?: DocKey) => {
     await tick();
@@ -286,7 +389,7 @@
 
   const undo = async (removed: readonly Removed[], byKeyboard: boolean) => {
     const restored = await fromLibrary((library) => library.restore(removed));
-    if (restored === undefined)
+    if (!restored.ok)
       return offerRestore(
         toast.error,
         UNRESTORABLE,
@@ -309,13 +412,21 @@
     editing = false;
     chosen = [];
     attempt++;
+    forgetCheckpoint();
+    toast.dismiss(UNSAVED);
     view = { kind: 'form' };
     const removed = await fromLibrary((library) => library.remove(leaving));
-    if (removed !== undefined && removed.length > 0) {
-      offerRestore(toast, removedMessage(removed), 'Undo', removed, byKeyboard);
+    if (removed.ok && removed.value.length > 0) {
+      offerRestore(
+        toast,
+        removedMessage(removed.value),
+        'Undo',
+        removed.value,
+        byKeyboard
+      );
       return refreshList();
     }
-    if (removed === undefined) toast.error(UNREMOVABLE);
+    if (!removed.ok) toast.error(UNREMOVABLE);
     await refreshList();
     if (byKeyboard) await focusHome();
   };
@@ -367,7 +478,12 @@
     early?.stop();
     if (early?.choice === 'link') entry = 'link';
     if (early?.choice === 'paste') void pasteFrom(early.pasted);
+    if (early?.resume === true && early.choice === undefined) void resume();
+    delete document.documentElement.dataset.resuming;
     void refreshList();
+    if (typeof requestIdleCallback === 'function')
+      requestIdleCallback(warmLayout);
+    else setTimeout(warmLayout);
     if (fileInput !== null) {
       if (early?.choice === undefined || early.choice === 'file')
         openChosenFile(fileInput);
@@ -590,7 +706,7 @@
       doc={view.kind === 'reading' ? view.doc : undefined}
       start={opened?.place}
       onclose={close}
-      onplace={opened && savePlace(opened)}
+      {onplace}
       onremove={opened &&
         ((byKeyboard) => void remove([opened.entry], byKeyboard))}
     />

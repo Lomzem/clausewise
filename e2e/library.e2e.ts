@@ -247,13 +247,11 @@ test('an imported document is listed after a reload and opens from the list', as
   page
 }) => {
   await openText(page, 'rain.txt', NOTES.rain);
+  await close(page);
   await page.reload();
   await expect(saved(page, 'rain')).toBeVisible();
   expect(await visibleLines(page)).toEqual([...CHOICES, 'Edit', 'rain']);
   await expectTapTargets(library(page).getByRole('button'));
-  await expect(
-    saved(page, 'rain').locator('svg[aria-hidden="true"]')
-  ).toHaveCount(1);
 
   await saved(page, 'rain').click();
   await expect(paragraphs(page)).toHaveText([NOTES.rain]);
@@ -572,17 +570,46 @@ test('Undo brings back the reading place', async ({ page }) => {
   await expectSamePlace(page, place, 'after Undo');
 });
 
-test('the place saved while reading survives a reload without Close', async ({
+test('a reload reopens the place the reader last showed, even when storage missed it and still refuses writes, and a reload after Close shows the library', async ({
+  page
+}) => {
+  await failSaves(page);
+  await openText(page, 'chapter.txt', CHAPTER);
+  await laidOut(page);
+  await settled(page);
+  await savesFail(page);
+  await scrollToMiddle(page);
+  await nextFrames(page);
+  const place = await firstVisibleCharacter(page);
+  await expect(saveFailed(page)).toBeVisible();
+  await savesKeepFailing(page);
+  await page.reload();
+  await laidOut(page);
+  await settled(page);
+  await expectSamePlace(page, place, 'after a reload');
+  await close(page);
+  await page.reload();
+  await expect(saved(page, 'chapter')).toBeVisible();
+  await expect(page.locator('[data-reader]')).toHaveCount(0);
+});
+
+test("a reload reopens this tab's document after another tab opened and closed one", async ({
   page
 }) => {
   const place = await openChapterInMiddle(page);
   await placeSaved(page);
+  const other = await page.context().newPage();
+  await openText(other, 'rain.txt', NOTES.rain);
+  await close(other);
+  await expect(saved(other, 'rain')).toBeVisible();
+  await other.close();
   await page.reload();
-  await reopenChapter(page);
+  await laidOut(page);
+  await settled(page);
   await expectSamePlace(page, place, 'after a reload');
 });
 
-test('without IndexedDB the app still imports and reads, and saves nothing', async ({
+test('with IndexedDB blocked the app still imports and reads, and says it could not save', async ({
   page
 }) => {
   await page.addInitScript(() => {
@@ -593,9 +620,10 @@ test('without IndexedDB the app still imports and reads, and saves nothing', asy
   await openText(page, 'rain.txt', NOTES.rain);
   await expect(paragraphs(page)).toHaveText([NOTES.rain]);
   await expect(page.getByRole('button', { name: 'Remove' })).toHaveCount(0);
+  await expect(page.getByText("This couldn't be saved.")).toBeVisible();
   await close(page);
   await expect(page.getByRole('button', { name: 'Paste' })).toBeVisible();
-  expect(await visibleLines(page)).toEqual(CHOICES);
+  await expect(library(page)).toHaveCount(0);
 });
 
 test('a saved document opens itself, not the copy its link once redirected to', async ({
@@ -1072,4 +1100,83 @@ test('a batch remove that meets a document replaced in another tab keeps the rep
   await replaceInOtherTab(page, 'rain');
   await page.getByRole('button', { name: 'Remove 2' }).click();
   await expect(library(page)).toHaveText(['rain', 'fire']);
+});
+
+const failSaves = (page: Page) =>
+  page.addInitScript(() => {
+    const put = IDBObjectStore.prototype.put;
+    IDBObjectStore.prototype.put = function (
+      ...args: Parameters<IDBObjectStore['put']>
+    ) {
+      if ('failSaves' in window || sessionStorage.getItem('failSaves') !== null)
+        throw new DOMException('Forced failure.', 'QuotaExceededError');
+      return put.apply(this, args);
+    };
+  });
+
+const saveFailed = (page: Page) => page.getByText("This couldn't be saved.");
+
+const savesWork = (page: Page) =>
+  page.evaluate(() => Reflect.deleteProperty(window, 'failSaves'));
+
+const savesFail = (page: Page) =>
+  page.evaluate(() => Object.assign(window, { failSaves: true }));
+
+const savesKeepFailing = (page: Page) =>
+  page.evaluate(() => sessionStorage.setItem('failSaves', ''));
+
+test('a new document that cannot be saved stays open to read, and Retry saves it at the place being read', async ({
+  page
+}) => {
+  await failSaves(page);
+  await page.goto('./');
+  await savesFail(page);
+  await page.getByLabel('Choose file').setInputFiles({
+    name: 'chapter.txt',
+    mimeType: 'text/plain',
+    buffer: CHAPTER
+  });
+  await laidOut(page);
+  await settled(page);
+  await expect(saveFailed(page)).toBeVisible();
+  await scrollToMiddle(page);
+  await nextFrames(page);
+  const place = await firstVisibleCharacter(page);
+  await savesWork(page);
+  await page.getByRole('button', { name: 'Retry' }).click();
+  await expect(saveFailed(page)).toHaveCount(0);
+  await expect(page.getByRole('button', { name: 'Remove' })).toBeVisible();
+  await nextFrames(page);
+  await expectSamePlace(page, place, 'after Retry');
+  await close(page);
+  await expect(saved(page, 'chapter')).toBeVisible();
+});
+
+test('a reading place that cannot be saved keeps the reader going, Retry saves it, and the warning leaves once a save works or the document closes', async ({
+  page
+}) => {
+  await failSaves(page);
+  await openText(page, 'chapter.txt', CHAPTER);
+  await laidOut(page);
+  await settled(page);
+  await savesFail(page);
+  await scrollToMiddle(page);
+  await nextFrames(page);
+  await expect(saveFailed(page)).toBeVisible();
+  await expect(paragraphs(page).first()).toBeVisible();
+  await savesWork(page);
+  await page.getByRole('button', { name: 'Retry' }).click();
+  await placeSaved(page);
+  await savesFail(page);
+  await page.evaluate(() => scrollBy(0, 2_000));
+  await expect(saveFailed(page)).toBeVisible();
+  await savesWork(page);
+  await page.evaluate(() => scrollBy(0, 2_000));
+  await expect(saveFailed(page)).toHaveCount(0, { timeout: 2_000 });
+  await placeSaved(page);
+  await savesFail(page);
+  await page.evaluate(() => scrollBy(0, 2_000));
+  await expect(saveFailed(page)).toBeVisible();
+  await close(page);
+  await expect(saveFailed(page)).toHaveCount(0, { timeout: 2_000 });
 });

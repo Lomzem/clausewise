@@ -165,6 +165,10 @@ input[data-slot='input'] {
   min-block-size: calc(var(--spacing) * 11);
 }
 
+[data-resuming] main {
+  visibility: hidden;
+}
+
 textarea[data-slot='textarea'] {
   max-block-size: calc(var(--spacing) * 40);
 }

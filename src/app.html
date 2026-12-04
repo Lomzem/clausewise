@@ -30,7 +30,7 @@
     <meta name="apple-mobile-web-app-status-bar-style" content="default" />
     <script>
       (() => {
-        const early = { choice: undefined, pasted: undefined };
+        const early = { choice: undefined, pasted: undefined, resume: false };
         const take = (event) => {
           const target =
             event.target instanceof Element
@@ -49,6 +49,20 @@
         addEventListener('click', take, true);
         early.stop = () => removeEventListener('click', take, true);
         window.clausewiseEarly = early;
+        try {
+          if (
+            location.hash === '' &&
+            performance.getEntriesByType('navigation')[0]?.type === 'reload' &&
+            sessionStorage.getItem('clausewise:reading') !== null
+          ) {
+            early.resume = true;
+            document.documentElement.dataset.resuming = '';
+            setTimeout(
+              () => delete document.documentElement.dataset.resuming,
+              3000
+            );
+          }
+        } catch {}
       })();
     </script>
     %sveltekit.head%

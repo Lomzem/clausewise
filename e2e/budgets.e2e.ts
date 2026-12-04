@@ -257,7 +257,6 @@ const routes: { readonly [T in Task]: Route } = {
     },
     run: async (user, place: number) => {
       await user.reload();
-      await user.tap(saved(user.page, 'chapter'));
       await laidOut(user.page);
       await settled(user.page);
       await user.readsAt(place);
@@ -300,8 +299,6 @@ const routes: { readonly [T in Task]: Route } = {
   }
 };
 
-const overBudget = new Set<Task>(['resume reading after a quick reload']);
-
 for (const [task, budget] of Object.entries(budgets) as [
   Task,
   (typeof budgets)[Task]
@@ -314,7 +311,6 @@ for (const [task, budget] of Object.entries(budgets) as [
     const prepared = await route.setup?.(page);
     await user.begin();
     await route.run(user, prepared as never);
-    test.fail(overBudget.has(task), 'over budget on main');
     await user.expectWithin(task, budget);
   });
 }
