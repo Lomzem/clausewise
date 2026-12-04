@@ -701,30 +701,42 @@ test('the settings sheet changes type live, keeps the reading place, and remembe
   );
 });
 
-test('a font that finishes loading after it is chosen keeps the first visible text', async ({
-  page
-}) => {
-  let release = () => {};
-  const loaded = new Promise<void>((resolve) => (release = resolve));
-  await page.route('**/*literata*.woff2', async (route) => {
-    await loaded;
-    await route.continue();
+const RUSSIAN =
+  'Когда дождь кончился, дети, которые ждали всё утро, выбежали в сад, потому что наконец выглянуло солнце, и долго играли у старого дерева возле реки.';
+const MIXED = CHAPTER.toString()
+  .split(/\n\s*\n/)
+  .flatMap((paragraph) => [paragraph, RUSSIAN])
+  .join('\n\n');
+
+for (const [script, text, held] of [
+  ['Latin', CHAPTER, '**/literata-latin-*.woff2'],
+  ['Cyrillic', MIXED, '**/literata-cyrillic-*.woff2']
+] as const) {
+  test(`a ${script} font file that finishes loading after the font is chosen keeps the first visible text`, async ({
+    page
+  }) => {
+    let release = () => {};
+    const loaded = new Promise<void>((resolve) => (release = resolve));
+    await page.route(held, async (route) => {
+      await loaded;
+      await route.continue();
+    });
+    await openText(page, 'chapter.txt', text);
+    await laidOut(page);
+    await settled(page);
+    await scrollIntoLongParagraph(page);
+    const sheet = await openSettings(page);
+    await sheet.getByRole('radio', { name: 'Literata' }).click();
+    await sheet.getByRole('button', { name: 'Close' }).click();
+    await expect(sheet).toHaveCount(0);
+    await settled(page);
+    const place = await firstVisibleCharacter(page);
+    release();
+    await page.evaluate(() => document.fonts.ready);
+    await settled(page);
+    await expectSamePlace(page, place, 'font loaded late');
   });
-  await openText(page, 'chapter.txt', CHAPTER);
-  await laidOut(page);
-  await settled(page);
-  await scrollIntoLongParagraph(page);
-  const sheet = await openSettings(page);
-  await sheet.getByRole('radio', { name: 'Literata' }).click();
-  await sheet.getByRole('button', { name: 'Close' }).click();
-  await expect(sheet).toHaveCount(0);
-  await settled(page);
-  const place = await firstVisibleCharacter(page);
-  release();
-  await page.evaluate(() => document.fonts.ready);
-  await settled(page);
-  await expectSamePlace(page, place, 'font loaded late');
-});
+}
 
 test('Reset appears once a setting changes, restores every default, and Undo brings the choices back', async ({
   page
@@ -737,6 +749,7 @@ test('Reset appears once a setting changes, restores every default, and Undo bri
 
   await sheet.getByRole('button', { name: 'Larger text' }).click();
   await sheet.getByRole('radio', { name: 'Loose' }).click();
+  await sheet.getByRole('radio', { name: 'Narrow' }).click();
   await sheet.getByRole('radio', { name: 'Literata' }).click();
   await sheet.getByRole('radio', { name: 'Off' }).click();
   expect(await visibleLines(sheet)).toEqual([
@@ -749,7 +762,7 @@ test('Reset appears once a setting changes, restores every default, and Undo bri
   const chosen = {
     'data-size': 'xl',
     'data-spacing': 'loose',
-    'data-width': 'medium',
+    'data-width': 'narrow',
     'data-font': 'serif',
     'data-colors': 'off'
   };
