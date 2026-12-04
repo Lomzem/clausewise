@@ -448,6 +448,24 @@ and he conquered.
 `
   },
   {
+    id: 'coordinate-clause-with-compound-subject',
+    tier: 'tracked',
+    text: 'I cooked, and my wife and son cleaned.',
+    expected: layout`
+I cooked,
+and my wife and son cleaned.
+`
+  },
+  {
+    id: 'coordinate-clause-with-compound-noun-phrase-subject',
+    tier: 'tracked',
+    text: 'We waited, but the bus and the train were late.',
+    expected: layout`
+We waited,
+but the bus and the train were late.
+`
+  },
+  {
     id: 'list-of-bare-nouns',
     tier: 'must',
     text: 'We bought apples, pears, and plums at the market.',

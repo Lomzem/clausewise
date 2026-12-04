@@ -16,6 +16,10 @@ An expected layout shows one line per row, indented two spaces per depth level. 
 
 Entries without `maxChars` use `defaultMaxChars`, which is long enough that only the clause rules apply.
 
+## Known weaknesses
+
+- A coordinate clause whose subject joins two noun phrases with "and" or "or" ("I cooked, and my wife and son cleaned.") stays on the row of its sibling. The coordinator starts a row only when a single noun phrase and then a verb follow it.
+
 ## Public-domain sources
 
 Entries with a `source` field quote public-domain texts from Project Gutenberg. `chapter-scandal-in-bohemia.txt` is the full first story of _The Adventures of Sherlock Holmes_ by Arthur Conan Doyle (1892), from https://www.gutenberg.org/ebooks/1661 (file `1661-0.txt`, lines 54-1133, carriage returns removed).
