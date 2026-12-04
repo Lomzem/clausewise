@@ -1,4 +1,5 @@
 import { readFileSync } from 'node:fs';
+import { fileURLToPath } from 'node:url';
 import { expect, test, type Locator, type Page } from '@playwright/test';
 import {
   article,
@@ -21,7 +22,7 @@ const CHAPTER = readFileSync(
     import.meta.url
   )
 );
-const ALICE = new URL('fixtures/alice.epub', import.meta.url).pathname;
+const ALICE = fileURLToPath(new URL('fixtures/alice.epub', import.meta.url));
 const ARTICLE = readFileSync(
   new URL('fixtures/article.html', import.meta.url),
   'utf8'

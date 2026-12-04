@@ -14,7 +14,12 @@ const fixedTimeLimit = {
   message:
     'Speed checks compare two times measured in the same run, never a time with a fixed limit: GitHub runners differ by about 1.5x. Use expectLinear or expectRatioBelow from scripts/speed.ts.'
 };
-const repoSyntax = [fixedTimeLimit];
+const fileUrlPathname = {
+  selector: 'MemberExpression[property.name="pathname"]:has(MetaProperty)',
+  message:
+    'A file URL pathname keeps %20 and other escapes, so the path breaks in a directory with a space. Use fileURLToPath(new URL(…, import.meta.url)) or import.meta.dirname.'
+};
+const repoSyntax = [fixedTimeLimit, fileUrlPathname];
 const FAST_LANE_TEST =
   'A *.test.ts file runs in the 10 s fast lane. A test that starts ESLint, jsdom, pdf.js, or a browser goes in a *.verify.ts file under test:layout, test:import, or test:lint-rules.';
 
