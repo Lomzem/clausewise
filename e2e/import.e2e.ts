@@ -560,3 +560,23 @@ test('a Paste still waiting for the clipboard gives way to a later choice', asyn
   await expect(link).toBeFocused();
   await expect(page.getByRole('textbox', { name: 'Text' })).toHaveCount(0);
 });
+
+test('a later early tap wins over a file chosen before the app starts', async ({
+  page
+}) => {
+  const release = await holdApp(page);
+  await page.goto('./', { waitUntil: 'commit' });
+  const chooser = page.waitForEvent('filechooser');
+  await tapBeforeStart(page, 'Choose file');
+  await (
+    await chooser
+  ).setFiles({
+    name: 'early.txt',
+    mimeType: 'text/plain',
+    buffer: Buffer.from('The early file opened.')
+  });
+  await tapBeforeStart(page, 'Open link');
+  release();
+  await expect(page.getByRole('textbox', { name: 'Link' })).toBeFocused();
+  await expect(page.locator('[data-reader]')).toHaveCount(0);
+});

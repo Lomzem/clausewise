@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto';
 import { readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { expect, test, type Locator, type Page } from '@playwright/test';
@@ -842,3 +843,62 @@ for (const scheme of ['light', 'dark'] as const) {
     await shot(page, `library-undo-${scheme}`);
   });
 }
+
+const textKey = (text: string) =>
+  `text:${createHash('sha256').update(text).digest('hex')}`;
+
+const moveSaved = (page: Page, from: string, to: string) =>
+  page.evaluate(
+    ({ from, to }) =>
+      new Promise<void>((resolve, reject) => {
+        const request = indexedDB.open('clausewise');
+        request.onsuccess = () => {
+          const database = request.result;
+          const move = database.transaction(
+            ['entries', 'docs', 'places'],
+            'readwrite'
+          );
+          const entries = move.objectStore('entries');
+          const docs = move.objectStore('docs');
+          const entry = entries.get(from);
+          const doc = docs.get(from);
+          doc.onsuccess = () => {
+            entries.put({ ...entry.result, key: to });
+            docs.put(doc.result, to);
+            entries.delete(from);
+            docs.delete(from);
+          };
+          move.oncomplete = () => {
+            database.close();
+            resolve();
+          };
+          move.onerror = () => reject(move.error);
+        };
+        request.onerror = () => reject(request.error);
+      }),
+    { from, to }
+  );
+
+const readPasted = async (page: Page, text: string) => {
+  await page.getByRole('button', { name: 'Paste' }).click();
+  await page.getByRole('textbox', { name: 'Text' }).fill(text);
+  await page.getByRole('button', { name: 'Read text' }).click();
+  await expect(paragraphs(page)).toHaveText([text.trim()]);
+  await close(page);
+};
+
+test('a text saved with its outer whitespace before keys ignored it stays one entry', async ({
+  page
+}) => {
+  const padded = `\n  ${NOTES.rain}\n`;
+  await page.goto('./');
+  await readPasted(page, padded);
+  await moveSaved(page, textKey(NOTES.rain), textKey(padded));
+  await page.reload();
+  await expect(library(page)).toHaveCount(1);
+
+  await readPasted(page, padded);
+  await expect(library(page)).toHaveCount(1);
+  await readPasted(page, NOTES.rain);
+  await expect(library(page)).toHaveCount(1);
+});

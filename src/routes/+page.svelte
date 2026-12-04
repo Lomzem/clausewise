@@ -97,12 +97,21 @@
     }
   };
 
-  const openSaved = async (keys: readonly DocKey[]) => {
-    for (const key of keys) {
-      const found = await fromLibrary((library) =>
+  const openSaved = async (requested: DocKey, source: Source) => {
+    const found = await fromLibrary((library) =>
+      library.open(requested, Date.now())
+    );
+    if (found !== undefined) return found;
+    for (const key of await earlierKeys(source)) {
+      const earlier = await fromLibrary((library) =>
         library.open(key, Date.now())
       );
-      if (found !== undefined) return found;
+      if (earlier !== undefined)
+        return (
+          (await fromLibrary((library) =>
+            library.keep(key, requested, earlier.doc, Date.now())
+          )) ?? earlier
+        );
     }
     return undefined;
   };
@@ -125,9 +134,7 @@
     view = { kind: 'importing', title: pendingTitle(source) };
     const requested = await keyOf(source);
     const existing =
-      requested === undefined
-        ? undefined
-        : await openSaved([requested, ...(await earlierKeys(source))]);
+      requested === undefined ? undefined : await openSaved(requested, source);
     if (current !== attempt) return;
     if (existing !== undefined) {
       cleared();
@@ -318,7 +325,11 @@
     if (early?.choice === 'link') entry = 'link';
     if (early?.choice === 'paste') void pasteFrom(early.pasted);
     void refreshList();
-    if (fileInput !== null) openChosenFile(fileInput);
+    if (fileInput !== null) {
+      if (early?.choice === undefined || early.choice === 'file')
+        openChosenFile(fileInput);
+      else fileInput.value = '';
+    }
     openHandoff();
     addEventListener('hashchange', openHandoff);
     return () => removeEventListener('hashchange', openHandoff);

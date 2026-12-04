@@ -1,6 +1,6 @@
 import { expect, test } from 'bun:test';
 import type { Doc } from '#lib/document.js';
-import { docKey, earlierKeys, sourceKey, type DocKey } from './key';
+import { docKey, sourceKey } from './key';
 
 const file = (name: string, text: string) =>
   sourceKey({ kind: 'file', file: new File([text], name) });
@@ -51,17 +51,4 @@ test('a link document is saved under its final URL after redirects', async () =>
   );
   const text = (await sourceKey({ kind: 'text', text: 'Hi.' }))!;
   expect(docKey({ ...doc, origin: { kind: 'text' } }, text)).toBe(text);
-});
-
-test('a text saved before keys ignored outer whitespace is found under its earlier key', async () => {
-  const pasted = '\n  Call me Ishmael.\n';
-  const digest = new Uint8Array(
-    await crypto.subtle.digest('SHA-256', new TextEncoder().encode(pasted))
-  ).toHex();
-  expect(await earlierKeys({ kind: 'text', text: pasted })).toEqual([
-    `text:${digest}` as DocKey
-  ]);
-  expect(await earlierKeys({ kind: 'text', text: 'Call me Ishmael.' })).toEqual(
-    []
-  );
 });
