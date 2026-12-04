@@ -208,6 +208,13 @@ const openSettings = async (page: Page) => {
   return sheet;
 };
 
+const scrollSheetToBottom = (sheet: Locator) =>
+  sheet.evaluate((dialog) => {
+    for (const element of [dialog, ...dialog.querySelectorAll('*')])
+      if (/auto|scroll/.test(getComputedStyle(element).overflowY))
+        element.scrollTop = element.scrollHeight;
+  });
+
 const visibleBox = (locator: Locator) =>
   locator.evaluate((element) => {
     const box = element.getBoundingClientRect();
@@ -557,6 +564,53 @@ for (const [orientation, size] of [
   });
 }
 
+test('in landscape, a tap on any settings control at the edge of the scrolled sheet applies it and keeps the sheet open', async ({
+  page
+}) => {
+  await page.setViewportSize({ width: 667, height: 320 });
+  await openText(page, 'rain.txt', SHORT);
+  const sheet = await openSettings(page);
+  const fontSize = () =>
+    paragraphs(page)
+      .first()
+      .evaluate((element) =>
+        Number.parseFloat(getComputedStyle(element).fontSize)
+      );
+  const tapAfterScrollingToBottom = async (control: Locator) => {
+    await scrollSheetToBottom(sheet);
+    await control.evaluate((element) =>
+      element.scrollIntoView({ block: 'nearest' })
+    );
+    const box = (await control.boundingBox())!;
+    await page.mouse.click(box.x + box.width / 2, box.y + box.height / 2);
+    await expect(sheet).toHaveAttribute('data-state', 'open');
+  };
+  for (const [name, grows] of [
+    ['Larger text', true],
+    ['Smaller text', false]
+  ] as const) {
+    const before = await fontSize();
+    await tapAfterScrollingToBottom(sheet.getByRole('button', { name }));
+    expect((await fontSize()) > before, name).toBe(grows);
+  }
+  for (const name of [
+    'Tight',
+    'Loose',
+    'Normal',
+    'Narrow',
+    'Wide',
+    'Medium',
+    'Serif',
+    'Sans',
+    'Off',
+    'On'
+  ]) {
+    const radio = sheet.getByRole('radio', { name, exact: true });
+    await tapAfterScrollingToBottom(radio);
+    await expect(radio).toBeChecked();
+  }
+});
+
 test('the settings sheet changes type live, keeps the reading place, and remembers the choices', async ({
   page
 }) => {
@@ -690,6 +744,8 @@ for (const scheme of ['light', 'dark'] as const) {
       await page.setViewportSize({ width: 667, height: 320 });
       await openSettings(page);
       await shot(page, `reader-settings-landscape-${scheme}`);
+      await scrollSheetToBottom(sheet);
+      await shot(page, `reader-settings-landscape-bottom-${scheme}`);
     });
 
     test(`word colors reach AA on the background in ${scheme}`, async ({

@@ -39,11 +39,11 @@
     {/snippet}
   </Sheet.Trigger>
   <Sheet.Content side="bottom">
-    <div class="flex max-h-dvh flex-col gap-4 overflow-y-auto">
+    <div class="flex max-h-dvh flex-col gap-4">
       <Sheet.Header>
         <Sheet.Title>Text settings</Sheet.Title>
       </Sheet.Header>
-      <div class="grid gap-3 px-4 pb-6">
+      <div class="grid min-h-0 gap-3 overflow-y-auto px-4 pb-6">
         <div class="flex items-center justify-between gap-4">
           <span id="{id}-size">Text size</span>
           <div role="group" aria-labelledby="{id}-size" class="flex gap-2">
