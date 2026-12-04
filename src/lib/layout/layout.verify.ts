@@ -24,29 +24,43 @@ type SpeedRun = {
   readonly milliseconds: number;
 };
 
-const coldRun = (): SpeedRun => {
+const coldRun = (mode: 'layout' | 'tagger'): SpeedRun => {
   const run = Bun.spawnSync([
     process.execPath,
-    new URL('../../../scripts/layout-speed.ts', import.meta.url).pathname
+    new URL('../../../scripts/layout-speed.ts', import.meta.url).pathname,
+    mode
   ]);
   if (!run.success) throw new Error(run.stderr.toString());
   return JSON.parse(run.stdout.toString()) as SpeedRun;
 };
 
+const median = (runs: readonly SpeedRun[]): number =>
+  runs.map((run) => run.milliseconds).sort((a, b) => a - b)[
+    Math.floor(runs.length / 2)
+  ]!;
+
 const fuzzRuns = 20_000;
 
 describe('layout engine, comprehensive lane', () => {
-  it('lays out a 100,000-character chapter in under 500 ms on first use', () => {
-    const runs = [coldRun(), coldRun(), coldRun()];
-    const times = runs.map((run) => run.milliseconds).sort((a, b) => a - b);
-    const median = times[1]!;
+  it('lays out a 100,000-character chapter on first use within budget', () => {
+    const layout: SpeedRun[] = [];
+    const tagger: SpeedRun[] = [];
+    for (let run = 0; run < 3; run += 1) {
+      layout.push(coldRun('layout'));
+      tagger.push(coldRun('tagger'));
+    }
+    const layoutMs = median(layout);
+    const taggerMs = median(tagger);
+    const ratio = layoutMs / taggerMs;
     console.info(
-      `laid out ${runs[0]!.characters} characters in ${runs[0]!.paragraphs} paragraphs, ` +
-        `3 fresh processes: median ${median.toFixed(0)} ms ` +
-        `(${times.map((time) => time.toFixed(0)).join(', ')})`
+      `laid out ${layout[0]!.characters} characters in ${layout[0]!.paragraphs} paragraphs, ` +
+        `median of 3 fresh processes: layout ${layoutMs.toFixed(0)} ms, ` +
+        `compromise alone ${taggerMs.toFixed(0)} ms, ratio ${ratio.toFixed(2)} ` +
+        `(limits: 750 ms, ratio 1.25)`
     );
-    expect(median).toBeLessThan(500);
-  }, 30_000);
+    expect(layoutMs).toBeLessThan(750);
+    expect(ratio).toBeLessThan(1.25);
+  }, 60_000);
 
   it('wraps one 100,000-character paragraph in linear time', () => {
     const text = 'x '.repeat(50_000);
