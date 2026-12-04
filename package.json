@@ -20,10 +20,12 @@
     "format:check": "oxfmt --check",
     "lint": "eslint . --max-warnings 0",
     "check": "svelte-kit sync && bun run check:types",
-    "check:types": "svelte-check --tsconfig ./tsconfig.json --fail-on-warnings",
+    "check:types": "svelte-check --tsconfig ./tsconfig.json --fail-on-warnings && tsc -p src/service-worker --noEmit",
     "test": "bun test",
     "test:e2e": "playwright test",
-    "ci": "svelte-kit sync && bun run --parallel --no-exit-on-error format:check lint check:types test"
+    "ci": "svelte-kit sync && bun run --parallel --no-exit-on-error format:check lint check:types test",
+    "icons": "bun scripts/icons.ts",
+    "test:e2e:container": "bun scripts/e2e-container.ts"
   },
   "dependencies": {
     "effect": "4.2.0"
