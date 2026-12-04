@@ -25,27 +25,6 @@ export const nominativePronouns = words(`i you he she we they it`);
 
 export const possessiveDeterminers = words(`my your his her its our their`);
 
-export const determiners = words(`
-  a an the this these those each every either some any all both few many much
-  several such another other my your his her its our their whose what which
-  no
-`);
-
-export const pronouns = words(`
-  i me you he him she her it we us they them myself yourself himself herself
-  itself ourselves yourselves themselves mine yours hers ours theirs who whom
-  whose which what whoever whatever someone somebody something anyone anybody
-  anything everyone everybody everything nobody one ones
-`);
-
-export const prepositions = words(`
-  about above across against along amid among around as at behind below
-  beneath beside besides between beyond by despite down during except for from
-  in inside into like near of off on onto out outside over past per through
-  throughout to toward towards under underneath unlike upon via with within
-  without notwithstanding concerning regarding save
-`);
-
 export const conjunctions = words(`and but or nor yet so`);
 
 export const relativeAntecedentPronouns = words(`

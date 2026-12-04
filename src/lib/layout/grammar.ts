@@ -44,19 +44,13 @@ export const startsVerbGroup = (tokens: Tokens, index: number): boolean =>
 const nounPhraseModifiers = new Set(['determiner', 'adjective', 'number']);
 const nounPhraseHeads = new Set(['noun', 'pronoun']);
 
-export const skipOpeningPunctuation = (
-  tokens: Tokens,
-  index: number
-): number => {
+const skipOpeningPunctuation = (tokens: Tokens, index: number): number => {
   let at = index;
   while (isOpeningPunctuation(tokens, at)) at += 1;
   return at;
 };
 
-export const subjectEnd = (
-  tokens: Tokens,
-  index: number
-): number | undefined => {
+const subjectEnd = (tokens: Tokens, index: number): number | undefined => {
   let at = skipOpeningPunctuation(tokens, index);
   while (tokens[at] && nounPhraseModifiers.has(tokens[at]!.role)) at += 1;
   const headStart = at;
