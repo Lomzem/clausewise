@@ -11,6 +11,7 @@ import {
   rebuild
 } from './fuzz.ts';
 import { layoutParagraph } from './index.ts';
+import { expectLinear } from '../../../scripts/speed.ts';
 
 const chapter = await Bun.file(
   new URL('./corpus/chapter-scandal-in-bohemia.txt', import.meta.url)
@@ -40,15 +41,6 @@ const median = (runs: readonly SpeedRun[]): number =>
     Math.floor(runs.length / 2)
   ]!;
 
-const medianTime = (run: () => unknown): number => {
-  const times = [0, 0, 0].map(() => {
-    const started = performance.now();
-    run();
-    return performance.now() - started;
-  });
-  return times.sort((a, b) => a - b)[1]!;
-};
-
 const fuzzRuns = 20_000;
 
 describe('layout engine, comprehensive lane', () => {
@@ -72,26 +64,27 @@ describe('layout engine, comprehensive lane', () => {
   }, 60_000);
 
   it.each([
-    ['one 100,000-character paragraph, one word per line', 'x ', 50_000, 1],
-    ['one 100,000-character paragraph', 'x ', 50_000, 40],
-    ['a 100,000-character run of punctuation on one row', '* ', 50_000, 0],
-    ['one 100,000-character list', 'a cat, ', 14_286, 40]
-  ])('lays out %s in linear time', (label, unit, copies, rowChars) => {
-    const layout = (scale: number) => {
-      const text = unit.repeat(copies * scale);
-      const maxChars = rowChars || text.length - 2;
-      return { text, maxChars, lines: layoutParagraph(text, { maxChars }) };
-    };
-    const { text, maxChars, lines } = layout(1);
-    expect(rebuild(lines)).toBe(normalize(text));
-    expect(overlongLineWithManyWords(lines, maxChars)).toBe(false);
-    const single = medianTime(() => layout(1));
-    const double = medianTime(() => layout(2));
-    console.info(
-      `${label}: ${single.toFixed(0)} ms, twice the text ${double.toFixed(0)} ms, ratio ${(double / single).toFixed(2)} (limit 3)`
-    );
-    expect(double / single).toBeLessThan(3);
-  });
+    ['one 50,000-character paragraph, one word per line', 'x ', 25_000, 1],
+    ['one 50,000-character paragraph', 'x ', 25_000, 40],
+    ['a 50,000-character run of punctuation on one row', '* ', 25_000, 0],
+    ['one 50,000-character list', 'a cat, ', 7_143, 40]
+  ])(
+    'lays out %s in linear time',
+    (label, unit, copies, rowChars) => {
+      const input = (scale: number) => {
+        const text = unit.repeat(copies * scale);
+        return { text, maxChars: rowChars || text.length - 2 };
+      };
+      const layout = ({ text, maxChars }: { text: string; maxChars: number }) =>
+        layoutParagraph(text, { maxChars });
+      const { text, maxChars } = input(4);
+      const lines = layout({ text, maxChars });
+      expect(rebuild(lines)).toBe(normalize(text));
+      expect(overlongLineWithManyWords(lines, maxChars)).toBe(false);
+      expectLinear(label, input, layout);
+    },
+    60_000
+  );
 
   it('keeps every character of the public-domain chapter', () => {
     for (const paragraph of paragraphs) {

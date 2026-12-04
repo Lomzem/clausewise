@@ -4,6 +4,7 @@ import svelte from 'eslint-plugin-svelte';
 import { defineConfig, includeIgnoreFile } from 'eslint/config';
 import globals from 'globals';
 import ts from 'typescript-eslint';
+import clausewise from './eslint.rules.js';
 import ui, {
   OFF_MAIN_THREAD,
   offMainThreadImport
@@ -18,7 +19,12 @@ export default defineConfig(
     languageOptions: {
       globals: { ...globals.browser, ...globals.node }
     },
-    rules: { 'no-undef': 'off' }
+    plugins: { clausewise },
+    rules: {
+      'no-undef': 'off',
+      'clausewise/fixed-time-limit': 'error',
+      'clausewise/file-url-pathname': 'error'
+    }
   },
   {
     files: ['**/*.svelte', '**/*.svelte.ts'],
@@ -53,6 +59,13 @@ export default defineConfig(
         }
       ]
     }
+  },
+  {
+    files: [
+      '**/*.{test,spec}.{js,jsx,ts,tsx,mjs,cjs,mts,cts}',
+      '**/*_{test,spec}.{js,jsx,ts,tsx,mjs,cjs,mts,cts}'
+    ],
+    rules: { 'clausewise/fast-lane-imports': 'error' }
   },
   {
     files: ['src/lib/components/ui/**'],

@@ -50,16 +50,13 @@ type InputTerm = {
 
 type TaggedTerm = { readonly text: string; readonly tags?: Set<string> };
 
-// nlp.tokenize() runs compromise's own pre-tagger steps (normal and
-// contractions among them); nlp.hooks() lists them too, so they must not run
-// a second time.
-const preTaggerHooks: ReadonlySet<string> = new Set([
+const hooksRunByTokenize: ReadonlySet<string> = new Set([
   'alias',
   'normal',
   'machine',
   'contractions'
 ]);
-const taggerHooks = nlp.hooks().filter((hook) => !preTaggerHooks.has(hook));
+const taggerHooks = nlp.hooks().filter((hook) => !hooksRunByTokenize.has(hook));
 
 type TokenizeMethods = {
   readonly one: {
