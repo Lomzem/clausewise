@@ -6,7 +6,7 @@ Live at https://lomzem.github.io/clausewise/. In Safari, tap Share, then Add to 
 
 Import pasted text, a web article link, or a PDF, EPUB, or plain text file. A link such as `https://lomzem.github.io/clausewise/#url=<encoded link>` or `#text=<encoded text>` opens an import directly, for example from an iOS Shortcut.
 
-Every import is saved on the device with your reading place. The home screen lists saved documents, most recently opened first. Importing the same link or file again opens the saved copy. The trash button in the reader removes a document, with Undo for a few seconds.
+When the browser allows storage, each import is saved on the device with your reading place. If it cannot save, the document stays open but is gone after you close it. The home screen lists saved documents, most recently opened first. Importing the same link or file again opens the saved copy. The trash button in the reader removes a document, with Undo for a few seconds.
 
 ## Share from Safari with an iOS Shortcut
 
