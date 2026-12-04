@@ -33,7 +33,7 @@ export const wrapSpan = (
   tokens: Tokens,
   roles: readonly Role[],
   span: Span,
-  maxChars: number
+  widthAt: (depth: Depth) => number
 ): Span[] => {
   const { start, end } = span;
   const widths = prefixWidths(tokens, span);
@@ -50,7 +50,10 @@ export const wrapSpan = (
   const continuation = deeper(span.depth);
   const rows: Span[] = [];
   let head = start;
-  while (widthFrom(head, end) > maxChars) {
+  const depthOf = (head: number): Depth =>
+    head === start ? span.depth : continuation;
+  while (widthFrom(head, end) > widthAt(depthOf(head))) {
+    const maxChars = widthAt(depthOf(head));
     let firstSpace: number | undefined;
     let fittingSpace: number | undefined;
     let fittingPhrase: number | undefined;
@@ -78,15 +81,11 @@ export const wrapSpan = (
     }
     const cut = fittingClause ?? fittingPhrase ?? fittingSpace ?? firstSpace;
     if (cut === undefined) break;
-    rows.push({
-      depth: head === start ? span.depth : continuation,
-      start: head,
-      end: cut
-    });
+    rows.push({ depth: depthOf(head), start: head, end: cut });
     head = cut;
   }
   rows.push({
-    depth: head === start ? span.depth : continuation,
+    depth: depthOf(head),
     start: head,
     end
   });

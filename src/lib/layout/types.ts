@@ -32,7 +32,20 @@ export type Line = {
   readonly tokens: readonly Token[];
 };
 
-export type LayoutOptions = { readonly maxChars: number };
+export type LayoutOptions = {
+  readonly maxChars: number;
+  readonly indentWidth?: number;
+};
+
+export const defaultIndentWidth = 2;
+
+export const minLineChars = 12;
+
+export const lineWidth = (
+  { maxChars, indentWidth = defaultIndentWidth }: LayoutOptions,
+  depth: Depth
+): number =>
+  Math.max(maxChars - depth * indentWidth, Math.min(minLineChars, maxChars));
 
 export const deeper = (depth: Depth): Depth =>
   depth >= maxDepth ? maxDepth : ((depth + 1) as Depth);

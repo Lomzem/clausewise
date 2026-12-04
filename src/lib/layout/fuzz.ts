@@ -110,6 +110,8 @@ export const paragraphArbitrary = fc
 
 export const maxCharsArbitrary = fc.integer({ min: 1, max: 120 });
 
+export const indentWidthArbitrary = fc.integer({ min: 0, max: 4 });
+
 export const normalize = (text: string): string =>
   text.trim().replace(/\s+/gu, ' ');
 
@@ -122,11 +124,16 @@ export const rebuild = (lines: readonly Line[]): string =>
 const wordCount = (text: string): number =>
   text.split(' ').filter((chunk) => /[\p{L}\p{N}]/u.test(chunk)).length;
 
+export const minLineChars = 12;
+
 export const overlongLineWithManyWords = (
   lines: readonly Line[],
-  maxChars: number
+  maxChars: number,
+  indentWidth = 2
 ): boolean =>
   lines.some((line) => {
     const text = lineText(line);
-    return text.length > maxChars && wordCount(text) > 1;
+    const indent = line.depth * indentWidth;
+    const limit = Math.max(maxChars, indent + Math.min(minLineChars, maxChars));
+    return indent + text.length > limit && wordCount(text) > 1;
   });

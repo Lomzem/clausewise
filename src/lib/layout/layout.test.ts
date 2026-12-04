@@ -3,6 +3,7 @@ import fc from 'fast-check';
 import { defaultMaxChars, golden } from './corpus/golden.ts';
 import {
   fuzzSeed,
+  indentWidthArbitrary,
   maxCharsArbitrary,
   normalize,
   overlongLineWithManyWords,
@@ -23,15 +24,22 @@ describe('layoutParagraph is lossless', () => {
 
   it('keeps every character of random paragraphs and honors the line rules', () => {
     fc.assert(
-      fc.property(paragraphArbitrary, maxCharsArbitrary, (text, maxChars) => {
-        const lines = layoutParagraph(text, { maxChars });
-        expect(rebuild(lines)).toBe(normalize(text));
-        expect(overlongLineWithManyWords(lines, maxChars)).toBe(false);
-        for (const line of lines) {
-          expect(line.tokens.length).toBeGreaterThan(0);
-          if (line.startsSentence) expect(line.depth).toBe(0);
+      fc.property(
+        paragraphArbitrary,
+        maxCharsArbitrary,
+        indentWidthArbitrary,
+        (text, maxChars, indentWidth) => {
+          const lines = layoutParagraph(text, { maxChars, indentWidth });
+          expect(rebuild(lines)).toBe(normalize(text));
+          expect(overlongLineWithManyWords(lines, maxChars, indentWidth)).toBe(
+            false
+          );
+          for (const line of lines) {
+            expect(line.tokens.length).toBeGreaterThan(0);
+            if (line.startsSentence) expect(line.depth).toBe(0);
+          }
         }
-      }),
+      ),
       { seed: fuzzSeed, numRuns: 300 }
     );
   });

@@ -2,6 +2,7 @@ import { describe, expect, it } from 'bun:test';
 import fc from 'fast-check';
 import {
   fuzzSeed,
+  indentWidthArbitrary,
   maxCharsArbitrary,
   normalize,
   overlongLineWithManyWords,
@@ -73,15 +74,22 @@ describe('layout engine, comprehensive lane', () => {
   it(`holds the line rules over ${fuzzRuns} random paragraphs`, () => {
     console.info(`fuzz seed ${fuzzSeed}, ${fuzzRuns} runs`);
     fc.assert(
-      fc.property(paragraphArbitrary, maxCharsArbitrary, (text, maxChars) => {
-        const lines = layoutParagraph(text, { maxChars });
-        expect(rebuild(lines)).toBe(normalize(text));
-        expect(overlongLineWithManyWords(lines, maxChars)).toBe(false);
-        for (const line of lines) {
-          expect(line.tokens.length).toBeGreaterThan(0);
-          if (line.startsSentence) expect(line.depth).toBe(0);
+      fc.property(
+        paragraphArbitrary,
+        maxCharsArbitrary,
+        indentWidthArbitrary,
+        (text, maxChars, indentWidth) => {
+          const lines = layoutParagraph(text, { maxChars, indentWidth });
+          expect(rebuild(lines)).toBe(normalize(text));
+          expect(overlongLineWithManyWords(lines, maxChars, indentWidth)).toBe(
+            false
+          );
+          for (const line of lines) {
+            expect(line.tokens.length).toBeGreaterThan(0);
+            if (line.startsSentence) expect(line.depth).toBe(0);
+          }
         }
-      }),
+      ),
       { seed: fuzzSeed, numRuns: fuzzRuns }
     );
   }, 120_000);

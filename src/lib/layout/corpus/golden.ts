@@ -629,8 +629,8 @@ Antidisestablishmentarianism
     expected: layout`
 we walked and walked for hours
   without stopping
-  because the road kept going on
-    and on
+  because the road kept
+    going on and on
 `
   },
   {
@@ -640,7 +640,8 @@ we walked and walked for hours
     text: 'Notwithstanding any other provision of this Agreement, the Licensee shall indemnify the Licensor against all claims that arise from the use of the Software, provided that the Licensor notifies the Licensee in writing within thirty days after the claim is made, and the Licensee shall have sole control of the defense of any such claim unless the Licensor elects to retain its own counsel at its own expense.',
     expected: layout`
 Notwithstanding any other provision of this Agreement,
-  the Licensee shall indemnify the Licensor against all claims
+  the Licensee shall indemnify the Licensor
+  against all claims
   that arise from the use of the Software,
 provided that the Licensor notifies the Licensee in writing
   within thirty days
