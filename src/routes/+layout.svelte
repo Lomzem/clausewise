@@ -4,11 +4,10 @@
   import type { LayoutProps } from './$types';
 
   let { children }: LayoutProps = $props();
-  let Toaster =
-    $state<typeof import('#lib/components/ui/sonner/index.js').Toaster>();
+  let Toaster = $state<typeof import('svelte-sonner').Toaster>();
 
   onMount(() => {
-    import('#lib/components/ui/sonner/index.js').then(
+    import('svelte-sonner').then(
       (sonner) => (Toaster = sonner.Toaster),
       () => {}
     );

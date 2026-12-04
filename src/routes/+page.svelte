@@ -1,4 +1,5 @@
 <script lang="ts">
+  import ChevronRightIcon from '@lucide/svelte/icons/chevron-right';
   import type { Effect } from 'effect';
   import { onMount } from 'svelte';
   import { toast } from 'svelte-sonner';
@@ -32,6 +33,7 @@
   type Library = typeof import('#lib/library/library.js');
 
   const UNOPENABLE = "This couldn't be opened.";
+  const UNREMOVABLE = "This couldn't be removed.";
   const ACCEPTED_FILES =
     '.pdf,application/pdf,.epub,application/epub+zip,.txt,text/plain';
 
@@ -118,6 +120,7 @@
         : await fromLibrary((library) =>
             library.keep(
               docKey(outcome.doc, requested),
+              requested,
               outcome.doc,
               Date.now()
             )
@@ -146,18 +149,21 @@
   const savePlace = (key: DocKey) => (place: Anchor) =>
     void fromLibrary((library) => library.savePlace(key, place));
 
-  const remove = (key: DocKey) => {
-    const removing = fromLibrary((library) => library.remove(key));
+  const remove = async (key: DocKey) => {
     listed = listed.filter((other) => other.key !== key);
     attempt++;
     view = { kind: 'form' };
+    const removed = await fromLibrary((library) => library.remove(key));
+    if (removed === undefined) {
+      toast.error(UNREMOVABLE);
+      await refreshList();
+      return;
+    }
     toast('Removed', {
       duration: 5000,
       action: {
         label: 'Undo',
         onClick: async () => {
-          const removed = await removing;
-          if (removed === undefined) return;
           await fromLibrary((library) => library.restore(removed));
           await refreshList();
         }
@@ -277,7 +283,7 @@
           <li class="grid">
             <Button variant="ghost" size="lg" onclick={() => reopen(listing)}
               ><span class="w-full truncate text-start">{listing.title}</span
-              ></Button
+              ><ChevronRightIcon class="text-muted-foreground" /></Button
             >
           </li>
         {/each}
@@ -292,7 +298,7 @@
       start={opened?.place}
       onclose={close}
       onplace={opened && savePlace(opened.entry.key)}
-      onremove={opened && (() => remove(opened.entry.key))}
+      onremove={opened && (() => void remove(opened.entry.key))}
     />
   {/key}
 {/if}

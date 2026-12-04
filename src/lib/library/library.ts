@@ -1,7 +1,10 @@
 import { Data, Effect } from 'effect';
-import type { Doc, Origin } from '#lib/document.js';
+import type { Doc } from '#lib/document.js';
 import { parseAnchor, type Anchor } from '#lib/reader/anchor.js';
 import type { DocKey } from './key';
+import { parseDoc, parseEntry, type Entry } from './records';
+
+export type { Entry } from './records';
 
 export class LibraryUnavailable extends Data.TaggedError('LibraryUnavailable')<{
   readonly cause: unknown;
@@ -13,66 +16,38 @@ export class LibraryRequestFailed extends Data.TaggedError(
 
 export type LibraryError = LibraryUnavailable | LibraryRequestFailed;
 
-export interface Entry {
-  readonly key: DocKey;
-  readonly title: string;
-  readonly kind: Origin['kind'];
-  readonly added: number;
-  readonly opened: number;
-}
-
 export interface Saved {
   readonly entry: Entry;
   readonly doc: Doc;
   readonly place: Anchor | undefined;
 }
 
+export interface Removed {
+  readonly saved: Saved | undefined;
+  readonly aliases: readonly DocKey[];
+}
+
 const DATABASE = 'clausewise';
 const ENTRIES = 'entries';
 const DOCS = 'docs';
 const PLACES = 'places';
-const KINDS = [
-  'text',
-  'link',
-  'file'
-] as const satisfies readonly Origin['kind'][];
-
-const parseEntry = (raw: unknown): Entry | undefined => {
-  if (typeof raw !== 'object' || raw === null) return undefined;
-  const { key, title, kind, added, opened } = raw as Partial<
-    Record<keyof Entry, unknown>
-  >;
-  const known = KINDS.find((option) => option === kind);
-  return typeof key === 'string' &&
-    typeof title === 'string' &&
-    known !== undefined &&
-    typeof added === 'number' &&
-    typeof opened === 'number'
-    ? {
-        key: key as DocKey,
-        title,
-        kind: known,
-        added,
-        opened
-      }
-    : undefined;
-};
-
-const parseDoc = (raw: unknown): Doc | undefined =>
-  typeof raw === 'object' &&
-  raw !== null &&
-  'title' in raw &&
-  typeof raw.title === 'string' &&
-  'sections' in raw &&
-  Array.isArray(raw.sections)
-    ? (raw as Doc)
-    : undefined;
+const ALIASES = 'aliases';
+const ALIAS_TARGET = 'key';
+const STORES = [ENTRIES, DOCS, PLACES, ALIASES];
+const STALE_CONNECTION = new Set(['InvalidStateError', 'UnknownError']);
 
 export const byRecent = (entries: readonly Entry[]): Entry[] =>
   entries.toSorted((first, second) => second.opened - first.opened);
 
 let connection: Promise<IDBDatabase> | undefined;
 let ready: IDBDatabase | undefined;
+
+const forget = (database: IDBDatabase) => {
+  database.close();
+  if (ready !== database) return;
+  ready = undefined;
+  connection = undefined;
+};
 
 const connect = () =>
   new Promise<IDBDatabase>((resolve, reject) => {
@@ -81,14 +56,14 @@ const connect = () =>
       request.result.createObjectStore(ENTRIES, { keyPath: 'key' });
       request.result.createObjectStore(DOCS);
       request.result.createObjectStore(PLACES);
+      request.result
+        .createObjectStore(ALIASES, { keyPath: 'from' })
+        .createIndex(ALIAS_TARGET, ALIAS_TARGET);
     };
     request.onsuccess = () => {
       const database = request.result;
-      database.onversionchange = () => {
-        database.close();
-        connection = undefined;
-        ready = undefined;
-      };
+      database.onversionchange = () => forget(database);
+      database.onclose = () => forget(database);
       ready = database;
       resolve(database);
     };
@@ -112,6 +87,13 @@ type Stores = {
   readonly entries: IDBObjectStore;
   readonly docs: IDBObjectStore;
   readonly places: IDBObjectStore;
+  readonly aliases: IDBObjectStore;
+};
+
+const failed = (database: IDBDatabase, cause: unknown) => {
+  if (cause instanceof DOMException && STALE_CONNECTION.has(cause.name))
+    forget(database);
+  return Effect.fail(new LibraryRequestFailed({ cause }));
 };
 
 const transaction = <A>(
@@ -120,18 +102,21 @@ const transaction = <A>(
 ): Effect.Effect<A, LibraryError> =>
   Effect.flatMap(database, (opened) =>
     Effect.callback<A, LibraryRequestFailed>((resume) => {
+      let run: IDBTransaction | undefined;
       try {
-        const run = opened.transaction([ENTRIES, DOCS, PLACES], mode);
+        const started = opened.transaction(STORES, mode);
+        run = started;
         const result = work({
-          entries: run.objectStore(ENTRIES),
-          docs: run.objectStore(DOCS),
-          places: run.objectStore(PLACES)
+          entries: started.objectStore(ENTRIES),
+          docs: started.objectStore(DOCS),
+          places: started.objectStore(PLACES),
+          aliases: started.objectStore(ALIASES)
         });
-        run.oncomplete = () => resume(Effect.sync(result));
-        run.onabort = () =>
-          resume(Effect.fail(new LibraryRequestFailed({ cause: run.error })));
+        started.oncomplete = () => resume(Effect.sync(result));
+        started.onabort = () => resume(failed(opened, started.error));
       } catch (cause) {
-        resume(Effect.fail(new LibraryRequestFailed({ cause })));
+        run?.abort();
+        resume(failed(opened, cause));
       }
     })
   );
@@ -164,6 +149,27 @@ const readSaved = <A>(
   return () => outcome?.value;
 };
 
+const aliasTarget = (raw: unknown): DocKey | undefined =>
+  typeof raw === 'object' &&
+  raw !== null &&
+  ALIAS_TARGET in raw &&
+  typeof raw[ALIAS_TARGET] === 'string'
+    ? (raw[ALIAS_TARGET] as DocKey)
+    : undefined;
+
+const followAlias = <A>(
+  aliases: IDBObjectStore,
+  key: DocKey,
+  then: (target: DocKey) => () => A
+) => {
+  let read: (() => A) | undefined;
+  const alias = aliases.get(key);
+  alias.onsuccess = () => {
+    read = then(aliasTarget(alias.result) ?? key);
+  };
+  return () => read?.();
+};
+
 const touch = (entries: IDBObjectStore, saved: Saved, now: number): Saved => {
   const entry = { ...saved.entry, opened: now };
   entries.put(entry);
@@ -192,19 +198,23 @@ export const open = (
   now: number
 ): Effect.Effect<Saved | undefined, LibraryError> =>
   transaction('readwrite', (stores) =>
-    readSaved(
-      stores,
-      key,
-      (saved) => saved && touch(stores.entries, saved, now)
+    followAlias(stores.aliases, key, (target) =>
+      readSaved(
+        stores,
+        target,
+        (saved) => saved && touch(stores.entries, saved, now)
+      )
     )
   );
 
 export const keep = (
   key: DocKey,
+  requested: DocKey,
   doc: Doc,
   now: number
 ): Effect.Effect<Saved, LibraryError> =>
   transaction('readwrite', (stores) => {
+    if (requested !== key) stores.aliases.put({ from: requested, key });
     const fresh: Saved = {
       entry: {
         key,
@@ -220,6 +230,7 @@ export const keep = (
       if (saved !== undefined) return touch(stores.entries, saved, now);
       stores.entries.put(fresh.entry);
       stores.docs.put(doc, key);
+      stores.places.delete(key);
       return fresh;
     });
     return () => kept() ?? fresh;
@@ -229,31 +240,38 @@ export const savePlace = (
   key: DocKey,
   place: Anchor
 ): Effect.Effect<void, LibraryError> =>
-  transaction('readwrite', ({ places }) => {
-    places.put(place, key);
+  transaction('readwrite', ({ entries, places }) => {
+    const entry = entries.get(key);
+    entry.onsuccess = () => {
+      if (entry.result !== undefined) places.put(place, key);
+    };
     return () => undefined;
   });
 
-export const remove = (
-  key: DocKey
-): Effect.Effect<Saved | undefined, LibraryError> =>
+export const remove = (key: DocKey): Effect.Effect<Removed, LibraryError> =>
   transaction('readwrite', (stores) => {
-    const removed = readSaved(stores, key, (saved) => saved);
+    const saved = readSaved(stores, key, (found) => found);
+    const aliases = stores.aliases.index(ALIAS_TARGET).getAllKeys(key);
     stores.entries.delete(key);
     stores.docs.delete(key);
     stores.places.delete(key);
-    return removed;
+    aliases.onsuccess = () => {
+      for (const from of aliases.result) stores.aliases.delete(from);
+    };
+    return () => ({ saved: saved(), aliases: aliases.result as DocKey[] });
   });
 
 export const restore = ({
-  entry,
-  doc,
-  place
-}: Saved): Effect.Effect<void, LibraryError> =>
-  transaction('readwrite', ({ entries, docs, places }) => {
-    entries.put(entry);
-    docs.put(doc, entry.key);
-    if (place !== undefined) places.put(place, entry.key);
+  saved,
+  aliases
+}: Removed): Effect.Effect<void, LibraryError> =>
+  transaction('readwrite', (stores) => {
+    if (saved === undefined) return () => undefined;
+    const { entry, doc, place } = saved;
+    stores.entries.put(entry);
+    stores.docs.put(doc, entry.key);
+    if (place !== undefined) stores.places.put(place, entry.key);
+    for (const from of aliases) stores.aliases.put({ from, key: entry.key });
     return () => undefined;
   });
 

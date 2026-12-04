@@ -156,6 +156,8 @@
 
   let place: Place | undefined;
   let unscrolled = 0;
+  let opening: Anchor | 'top' | undefined = 'top';
+  let ownScroll = 0;
 
   const restore = ({ index, offset, top }: Place) => {
     const paragraph = paragraphs[index];
@@ -173,7 +175,27 @@
   const placeBeforeReflow = () =>
     place !== undefined && place.width !== contentWidth() ? place : capture();
 
+  const holdOpening = (at: Anchor | 'top') => {
+    if (at === 'top') scrollTo(0, 0);
+    else restore({ ...at, top: readingLine(), width: 0 });
+    ownScroll = scrollY;
+  };
+
+  const noteMovement = () => {
+    if (opening === undefined || Math.abs(scrollY - ownScroll) < 1) return;
+    opening = undefined;
+    place = undefined;
+  };
+
   const keepPlace = (change: () => void) => {
+    noteMovement();
+    if (opening !== undefined) {
+      const held = opening;
+      change();
+      flushSync();
+      holdOpening(held);
+      return;
+    }
     const before = placeBeforeReflow();
     change();
     flushSync();
@@ -186,7 +208,8 @@
   let remembering = 0;
 
   const rememberPlace = () => {
-    if (remembering !== 0) return;
+    noteMovement();
+    if (opening !== undefined || remembering !== 0) return;
     remembering = requestAnimationFrame(() => {
       remembering = 0;
       if (place === undefined || place.width === contentWidth())
@@ -196,6 +219,8 @@
   };
 
   const savePlaceNow = () => {
+    noteMovement();
+    if (opening !== undefined) return;
     const current = placeBeforeReflow();
     if (current !== undefined) saver.note(current);
     saver.flush();
@@ -239,9 +264,12 @@
     const [measured, box, sample] = [column, contentBox, probe];
     const texts = doc.sections.flatMap((section) => section.paragraphs);
     const resume = untrack(() => start);
-    if (resume !== undefined)
-      restore({ ...resume, top: readingLine(), width: 0 });
-    place = capture();
+    opening =
+      resume === undefined || (resume.index === 0 && resume.offset === 0)
+        ? 'top'
+        : resume;
+    place = undefined;
+    holdOpening(opening);
     untrack(() => rows.clear());
     indexes.length = 0;
     const layouter = new Layouter(texts, viewport, (laidOut) =>
@@ -300,10 +328,10 @@
     bind:this={header}
     class="sticky top-0 z-10 flex items-center justify-between bg-background px-2 py-1"
   >
-    <Button variant="ghost" size="lg" onclick={() => leave(onclose)}
-      >Close</Button
-    >
-    <div class="flex items-center">
+    <div class="flex items-center gap-2">
+      <Button variant="ghost" size="lg" onclick={() => leave(onclose)}
+        >Close</Button
+      >
       {#if onremove !== undefined}
         <Button
           variant="ghost"
@@ -314,8 +342,8 @@
           <Trash2Icon />
         </Button>
       {/if}
-      <SettingsSheet {settings} onchange={changeSettings} />
     </div>
+    <SettingsSheet {settings} onchange={changeSettings} />
   </header>
   <main bind:this={column} data-column>
     <div bind:this={contentBox} data-probe aria-hidden="true">
