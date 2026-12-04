@@ -63,6 +63,18 @@ describe('layout engine, comprehensive lane', () => {
     }
   });
 
+  it('lays out one 100,000-character list in linear time', () => {
+    const text = 'a cat, '.repeat(14_286);
+    const started = performance.now();
+    const lines = layoutParagraph(text, { maxChars: 40 });
+    const elapsed = performance.now() - started;
+    console.info(
+      `one ${text.length}-character list: ${lines.length} lines in ${elapsed.toFixed(0)} ms`
+    );
+    expect(rebuild(lines)).toBe(normalize(text));
+    expect(elapsed).toBeLessThan(500);
+  });
+
   it('keeps every character of the public-domain chapter', () => {
     for (const paragraph of paragraphs) {
       const lines = layoutParagraph(paragraph, { maxChars: 40 });

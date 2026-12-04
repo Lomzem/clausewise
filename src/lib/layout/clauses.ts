@@ -429,17 +429,32 @@ export const analyzeSentence = (tokens: Tokens): SentenceAnalysis => {
   const hasVerb = (from: number, to: number): boolean =>
     tokens.slice(from, to).some((token) => token.role === 'verb');
 
+  const nextListComma = (comma: number): number | boolean => {
+    const start = comma + 1;
+    if (!listItemStarts.has(tokens[start]?.role ?? 'punctuation')) return false;
+    const end = phraseEnd(start);
+    if (hasVerb(start, end)) return false;
+    if (tokens.slice(start, end).some((token) => listJoiners.has(token.lower)))
+      return true;
+    return tokens[end]?.text === ',' ? end : false;
+  };
+
+  const listCommas = new Map<number, boolean>();
+
   const listItemFollows = (comma: number): boolean => {
-    let at = comma + 1;
-    while (listItemStarts.has(tokens[at]?.role ?? 'punctuation')) {
-      const end = phraseEnd(at);
-      if (hasVerb(at, end)) return false;
-      if (tokens.slice(at, end).some((token) => listJoiners.has(token.lower)))
-        return true;
-      if (tokens[end]?.text !== ',') return false;
-      at = end + 1;
+    const chain: number[] = [];
+    let step: number | boolean = comma;
+    while (typeof step === 'number') {
+      const known = listCommas.get(step);
+      if (known !== undefined) {
+        step = known;
+        break;
+      }
+      chain.push(step);
+      step = nextListComma(step);
     }
-    return false;
+    for (const visited of chain) listCommas.set(visited, step);
+    return step;
   };
 
   const appositiveFollows = (comma: number): boolean => {
