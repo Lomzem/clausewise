@@ -14,7 +14,11 @@ const allowed = [
   'http://8.8.8.8/',
   'http://[2606:4700:4700::1111]/',
   'https://localhost.example.com/',
-  'https://other.workers.dev/'
+  'https://other.workers.dev/',
+  'http://172.15.255.255/',
+  'http://172.32.0.1/',
+  'http://100.63.255.255/',
+  'http://100.128.0.1/'
 ];
 
 const blocked = [
@@ -52,6 +56,11 @@ const blocked = [
   'http://192.168.1.1/',
   'http://100.64.0.1/',
   'http://169.254.169.254/',
+  'http://192.0.0.1/',
+  'http://192.0.2.1/',
+  'http://198.18.0.1/',
+  'http://198.51.100.1/',
+  'http://203.0.113.1/',
   'http://224.0.0.1/',
   'http://255.255.255.255/',
   'http://[::]/',
@@ -61,9 +70,13 @@ const blocked = [
   'http://[::ffff:a9fe:a9fe]/',
   'http://[::127.0.0.1]/',
   'http://[64:ff9b::a00:1]/',
+  'http://[100::1]/',
+  'http://[2001:db8::1]/',
+  'http://[2002::1]/',
   'http://[fc00::1]/',
   'http://[fd12:3456::1]/',
   'http://[fe80::1]/',
+  'http://[fec0::1]/',
   'http://[ff02::1]/',
   `https://${WORKER_HOST}/?url=x`,
   `https://${WORKER_HOST.toUpperCase()}./`,
