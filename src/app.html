@@ -53,9 +53,14 @@
           if (
             location.hash === '' &&
             performance.getEntriesByType('navigation')[0]?.type === 'reload' &&
-            localStorage.getItem('clausewise:reading') !== null
-          )
+            sessionStorage.getItem('clausewise:reading') !== null
+          ) {
             document.documentElement.dataset.resuming = '';
+            setTimeout(
+              () => delete document.documentElement.dataset.resuming,
+              3000
+            );
+          }
         } catch {}
       })();
     </script>

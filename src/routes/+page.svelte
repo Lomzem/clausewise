@@ -106,7 +106,7 @@
 
   const checkpoint = ({ entry: { key, id } }: Saved, place: Anchor) => {
     try {
-      localStorage.setItem(READING, JSON.stringify({ key, id, ...place }));
+      sessionStorage.setItem(READING, JSON.stringify({ key, id, ...place }));
     } catch {
       return;
     }
@@ -114,7 +114,7 @@
 
   const forgetCheckpoint = () => {
     try {
-      localStorage.removeItem(READING);
+      sessionStorage.removeItem(READING);
     } catch {
       return;
     }
@@ -122,7 +122,7 @@
 
   const lastCheckpoint = () => {
     try {
-      const stored: unknown = JSON.parse(localStorage.getItem(READING) ?? '');
+      const stored: unknown = JSON.parse(sessionStorage.getItem(READING) ?? '');
       if (typeof stored !== 'object' || stored === null) return undefined;
       const { key, id } = stored as Record<string, unknown>;
       const place = parseAnchor(stored);
@@ -219,6 +219,7 @@
     if (kept.ok) return read(kept.value.doc, kept.value);
     read(doc, undefined);
     const retry = async () => {
+      if (current !== attempt) return;
       const again = await keep();
       if (current !== attempt) return;
       if (!again.ok) return unsaved(() => void retry());
@@ -289,13 +290,14 @@
     if (current !== attempt) return;
     if (existing.ok && existing.value?.entry.id === last.id)
       return read(existing.value.doc, { ...existing.value, place: last.place });
-    forgetCheckpoint();
+    if (existing.ok) forgetCheckpoint();
     view = { kind: 'form' };
   };
 
   const close = () => {
     attempt++;
     forgetCheckpoint();
+    toast.dismiss(UNSAVED);
     view = { kind: 'form' };
     void refreshList();
   };
@@ -308,17 +310,34 @@
       doc
     } = saved;
     const share = shareOf(doc);
+    const reader = attempt;
+    let latest: Anchor | undefined;
+    let warned = false;
     const save = async (place: Anchor): Promise<boolean> => {
-      checkpoint(saved, place);
+      latest = place;
+      if (reader === attempt) checkpoint(saved, place);
       const written = await fromLibrary((library) =>
         library.savePlace(key, id, place, share(place))
       );
-      if (written.ok) return written.value;
-      unsaved(() => void save(place));
+      if (written.ok) {
+        if (!written.value && reader === attempt) forgetCheckpoint();
+        if (warned) toast.dismiss(UNSAVED);
+        warned = false;
+        return written.value;
+      }
+      if (!warned && reader === attempt) {
+        warned = true;
+        unsaved(() => {
+          warned = false;
+          if (latest !== undefined) void save(latest);
+        });
+      }
       return false;
     };
     return save;
   };
+
+  const onplace = $derived(opened && savePlace(opened));
 
   const focusHome = async (key?: DocKey) => {
     await tick();
@@ -393,6 +412,7 @@
     chosen = [];
     attempt++;
     forgetCheckpoint();
+    toast.dismiss(UNSAVED);
     view = { kind: 'form' };
     const removed = await fromLibrary((library) => library.remove(leaving));
     if (removed.ok && removed.value.length > 0) {
@@ -685,7 +705,7 @@
       doc={view.kind === 'reading' ? view.doc : undefined}
       start={opened?.place}
       onclose={close}
-      onplace={opened && savePlace(opened)}
+      {onplace}
       onremove={opened &&
         ((byKeyboard) => void remove([opened.entry], byKeyboard))}
     />

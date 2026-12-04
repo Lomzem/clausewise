@@ -573,11 +573,18 @@ test('Undo brings back the reading place', async ({ page }) => {
   await expectSamePlace(page, place, 'after Undo');
 });
 
-test('a reload while reading reopens the document at its place, and a reload after Close shows the library', async ({
+test('a reload reopens the place the reader last showed, even when storage missed it, and a reload after Close shows the library', async ({
   page
 }) => {
-  const place = await openChapterInMiddle(page);
-  await placeSaved(page);
+  await failSaves(page);
+  await openText(page, 'chapter.txt', CHAPTER);
+  await laidOut(page);
+  await settled(page);
+  await savesFail(page);
+  await scrollToMiddle(page);
+  await nextFrames(page);
+  const place = await firstVisibleCharacter(page);
+  await expect(saveFailed(page)).toBeVisible();
   await page.reload();
   await laidOut(page);
   await settled(page);
@@ -588,7 +595,23 @@ test('a reload while reading reopens the document at its place, and a reload aft
   await expect(page.locator('[data-reader]')).toHaveCount(0);
 });
 
-test('without IndexedDB the app still imports and reads, and says it could not save', async ({
+test("a reload reopens this tab's document after another tab opened and closed one", async ({
+  page
+}) => {
+  const place = await openChapterInMiddle(page);
+  await placeSaved(page);
+  const other = await page.context().newPage();
+  await openText(other, 'rain.txt', NOTES.rain);
+  await close(other);
+  await expect(saved(other, 'rain')).toBeVisible();
+  await other.close();
+  await page.reload();
+  await laidOut(page);
+  await settled(page);
+  await expectSamePlace(page, place, 'after a reload');
+});
+
+test('with IndexedDB blocked the app still imports and reads, and says it could not save', async ({
   page
 }) => {
   await page.addInitScript(() => {
@@ -1121,7 +1144,7 @@ test('a new document that cannot be saved stays open to read, and Retry saves it
   await expect(saved(page, 'rain')).toBeVisible();
 });
 
-test('a reading place that cannot be saved keeps the reader going, and Retry saves it', async ({
+test('a reading place that cannot be saved keeps the reader going, Retry saves it, and the warning leaves once a save works or the document closes', async ({
   page
 }) => {
   await failSaves(page);
@@ -1131,13 +1154,21 @@ test('a reading place that cannot be saved keeps the reader going, and Retry sav
   await savesFail(page);
   await scrollToMiddle(page);
   await nextFrames(page);
-  const place = await firstVisibleCharacter(page);
   await expect(saveFailed(page)).toBeVisible();
   await expect(paragraphs(page).first()).toBeVisible();
   await savesWork(page);
   await page.getByRole('button', { name: 'Retry' }).click();
-  await expect(saveFailed(page)).toHaveCount(0);
+  await placeSaved(page);
+  await savesFail(page);
+  await page.evaluate(() => scrollBy(0, 2_000));
+  await expect(saveFailed(page)).toBeVisible();
+  await savesWork(page);
+  await page.evaluate(() => scrollBy(0, 2_000));
+  await expect(saveFailed(page)).toHaveCount(0, { timeout: 2_000 });
+  await placeSaved(page);
+  await savesFail(page);
+  await page.evaluate(() => scrollBy(0, 2_000));
+  await expect(saveFailed(page)).toBeVisible();
   await close(page);
-  await reopenChapter(page);
-  await expectSamePlace(page, place, 'after Retry');
+  await expect(saveFailed(page)).toHaveCount(0, { timeout: 2_000 });
 });

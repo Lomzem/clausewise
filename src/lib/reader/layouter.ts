@@ -27,9 +27,10 @@ const spawn = () =>
   });
 
 let spare: Worker | undefined;
+let started = false;
 
 export const warmLayout = () => {
-  if (spare !== undefined || typeof Worker !== 'function') return;
+  if (started || spare !== undefined || typeof Worker !== 'function') return;
   const worker = spawn();
   worker.addEventListener('error', () => {
     if (spare === worker) spare = undefined;
@@ -91,6 +92,7 @@ export class Layouter {
   #startWorker() {
     const worker = spare ?? spawn();
     spare = undefined;
+    started = true;
     worker.addEventListener('message', (event: MessageEvent<LayoutResponse>) =>
       this.#finish(event.data)
     );
