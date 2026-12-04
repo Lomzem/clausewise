@@ -6,6 +6,18 @@ Live at https://lomzem.github.io/clausewise/. In Safari, tap Share, then Add to 
 
 Import pasted text, a web article link, or a PDF, EPUB, or plain text file. A link such as `https://lomzem.github.io/clausewise/#url=<encoded link>` or `#text=<encoded text>` opens an import directly, for example from an iOS Shortcut.
 
+Every import is saved on the device with your reading place. The home screen lists saved documents, most recently opened first. Importing the same link or file again opens the saved copy. The trash button in the reader removes a document, with Undo for a few seconds.
+
+## Share from Safari with an iOS Shortcut
+
+1. In the Shortcuts app, create a new shortcut and name it `clausewise`.
+2. Open its details and turn on **Show in Share Sheet**. Set it to receive **URLs** only.
+3. Add the action **URL Encode** and set its input to **Shortcut Input**.
+4. Add the action **Text** with `https://lomzem.github.io/clausewise/#url=` followed by the **URL Encoded Text** variable.
+5. Add the action **Open URLs** with the **Text** from step 4.
+
+In Safari, tap Share, then `clausewise`. The app opens the article, or the saved copy if you imported it before.
+
 ## Blog fetch Worker
 
 Most blogs do not allow cross-origin reads, so the app imports articles through its own Cloudflare Worker at `https://clausewise-fetch.lawjaylee1.workers.dev/?url=<encoded URL>`. It fetches public `http(s)` pages without cookies or credentials, follows at most 5 redirects, and accepts only HTML up to 5 MiB within 10 s. It returns the page as UTF-8 HTML with the final URL in `X-Final-URL`, or a JSON `{ "error": ... }` with a 4xx or 5xx status.

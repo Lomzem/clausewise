@@ -1,10 +1,12 @@
 <script lang="ts">
-  import { flushSync, untrack } from 'svelte';
+  import Trash2Icon from '@lucide/svelte/icons/trash-2';
+  import { flushSync, onDestroy, untrack } from 'svelte';
   import { SvelteMap } from 'svelte/reactivity';
   import { Button } from '#lib/components/ui/button/index.js';
   import { Skeleton } from '#lib/components/ui/skeleton/index.js';
   import type { Doc } from '#lib/document.js';
   import type { Line } from '#lib/layout/lines.js';
+  import { anchorSaver, type Anchor } from './anchor';
   import { Layouter } from './layouter';
   import { fitOptions, SAMPLE } from './measure';
   import type { Viewport } from './schedule';
@@ -15,8 +17,18 @@
   let {
     title,
     doc,
-    onclose
-  }: { title: string; doc: Doc | undefined; onclose: () => void } = $props();
+    start,
+    onclose,
+    onplace,
+    onremove
+  }: {
+    title: string;
+    doc: Doc | undefined;
+    start?: Anchor | undefined;
+    onclose: () => void;
+    onplace?: ((anchor: Anchor) => void) | undefined;
+    onremove?: (() => void) | undefined;
+  } = $props();
 
   let settings = $state(loadSettings());
   const rows = new SvelteMap<number, readonly Line[]>();
@@ -57,9 +69,7 @@
     };
   };
 
-  type Place = {
-    readonly index: number;
-    readonly offset: number;
+  type Place = Anchor & {
     readonly top: number;
     readonly width: number;
   };
@@ -171,6 +181,8 @@
     place = capture();
   };
 
+  const saver = anchorSaver((anchor) => onplace?.(anchor), 500);
+
   let remembering = 0;
 
   const rememberPlace = () => {
@@ -179,8 +191,22 @@
       remembering = 0;
       if (place === undefined || place.width === contentWidth())
         place = capture();
+      if (place !== undefined) saver.note(place);
     });
   };
+
+  const savePlaceNow = () => {
+    const current = placeBeforeReflow();
+    if (current !== undefined) saver.note(current);
+    saver.flush();
+  };
+
+  const leave = (then: () => void) => {
+    savePlaceNow();
+    then();
+  };
+
+  onDestroy(saver.flush);
 
   const changeSettings = (next: Settings) => {
     keepPlace(() => (settings = next));
@@ -212,6 +238,10 @@
       return;
     const [measured, box, sample] = [column, contentBox, probe];
     const texts = doc.sections.flatMap((section) => section.paragraphs);
+    const resume = untrack(() => start);
+    if (resume !== undefined)
+      restore({ ...resume, top: readingLine(), width: 0 });
+    place = capture();
     untrack(() => rows.clear());
     indexes.length = 0;
     const layouter = new Layouter(texts, viewport, (laidOut) =>
@@ -250,7 +280,12 @@
   });
 </script>
 
-<svelte:window onscroll={rememberPlace} />
+<svelte:window onscroll={rememberPlace} onpagehide={savePlaceNow} />
+<svelte:document
+  onvisibilitychange={() => {
+    if (document.visibilityState === 'hidden') savePlaceNow();
+  }}
+/>
 
 <div
   data-reader
@@ -265,8 +300,22 @@
     bind:this={header}
     class="sticky top-0 z-10 flex items-center justify-between bg-background px-2 py-1"
   >
-    <Button variant="ghost" size="lg" onclick={onclose}>Close</Button>
-    <SettingsSheet {settings} onchange={changeSettings} />
+    <Button variant="ghost" size="lg" onclick={() => leave(onclose)}
+      >Close</Button
+    >
+    <div class="flex items-center">
+      {#if onremove !== undefined}
+        <Button
+          variant="ghost"
+          size="icon-lg"
+          aria-label="Remove"
+          onclick={() => leave(() => onremove?.())}
+        >
+          <Trash2Icon />
+        </Button>
+      {/if}
+      <SettingsSheet {settings} onchange={changeSettings} />
+    </div>
   </header>
   <main bind:this={column} data-column>
     <div bind:this={contentBox} data-probe aria-hidden="true">

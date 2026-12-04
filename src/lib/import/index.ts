@@ -1,5 +1,5 @@
 import { Effect, Result } from 'effect';
-import type { Doc, Source } from '#lib/document.js';
+import { MAX_FILE_BYTES, type Doc, type Source } from '#lib/document.js';
 import {
   EmptyText,
   InvalidUrl,
@@ -10,8 +10,6 @@ import {
 import { parseLink } from './link';
 import { detectFormat } from './signature';
 import { paragraphsFromText, titleFromParagraph } from './text';
-
-const MAX_FILE_BYTES = 100 * 1024 * 1024;
 
 const singleSection = (
   paragraphs: readonly string[],

@@ -1,5 +1,7 @@
 <script lang="ts">
+  import type { Effect } from 'effect';
   import { onMount } from 'svelte';
+  import { toast } from 'svelte-sonner';
   import { replaceState } from '$app/navigation';
   import { resolve } from '$app/paths';
   import { page } from '$app/state';
@@ -9,13 +11,25 @@
   import type { Doc, Source } from '#lib/document.js';
   import { sourceFromHash } from '#lib/import/handoff.js';
   import { parseLink } from '#lib/import/link.js';
+  import { docKey, sourceKey, type DocKey } from '#lib/library/key.js';
+  import type {
+    Entry as Listing,
+    LibraryError,
+    Saved
+  } from '#lib/library/library.js';
+  import type { Anchor } from '#lib/reader/anchor.js';
   import Reader from '#lib/reader/reader.svelte';
 
   type Entry = 'choose' | 'text' | 'link';
   type View =
     | { readonly kind: 'form'; readonly error?: string }
     | { readonly kind: 'importing'; readonly title: string }
-    | { readonly kind: 'reading'; readonly doc: Doc };
+    | {
+        readonly kind: 'reading';
+        readonly doc: Doc;
+        readonly saved: Saved | undefined;
+      };
+  type Library = typeof import('#lib/library/library.js');
 
   const UNOPENABLE = "This couldn't be opened.";
   const ACCEPTED_FILES =
@@ -23,6 +37,8 @@
 
   let entry = $state<Entry>('choose');
   let view = $state<View>({ kind: 'form' });
+  let listed = $state<readonly Listing[]>([]);
+  const opened = $derived(view.kind === 'reading' ? view.saved : undefined);
   let text = $state('');
   let link = $state('');
   let fileInput = $state<HTMLInputElement | null>(null);
@@ -41,6 +57,36 @@
     }
   };
 
+  let loadedLibrary: Library | undefined;
+
+  const fromLibrary = async <A>(
+    use: (library: Library) => Effect.Effect<A, LibraryError>
+  ) => {
+    try {
+      const loaded = (loadedLibrary ??=
+        await import('#lib/library/library.js'));
+      return await loaded.run(use(loaded));
+    } catch {
+      return undefined;
+    }
+  };
+
+  const refreshList = async () => {
+    listed = (await fromLibrary((library) => library.list)) ?? listed;
+  };
+
+  const keyOf = async (source: Source) => {
+    try {
+      return await sourceKey(source);
+    } catch {
+      return undefined;
+    }
+  };
+
+  const read = (doc: Doc, saved: Saved | undefined) => {
+    view = { kind: 'reading', doc, saved };
+  };
+
   const importOutcome = async (source: Source) => {
     try {
       const { runImport } = await import('#lib/import/index.js');
@@ -53,16 +99,70 @@
   const open = async (source: Source) => {
     const current = ++attempt;
     view = { kind: 'importing', title: pendingTitle(source) };
+    const requested = await keyOf(source);
+    const existing =
+      requested === undefined
+        ? undefined
+        : await fromLibrary((library) => library.open(requested, Date.now()));
+    if (current !== attempt) return;
+    if (existing !== undefined) return read(existing.doc, existing);
     const outcome = await importOutcome(source);
     if (current !== attempt) return;
-    view = outcome.ok
-      ? { kind: 'reading', doc: outcome.doc }
-      : { kind: 'form', error: outcome.error.message };
+    if (!outcome.ok) {
+      view = { kind: 'form', error: outcome.error.message };
+      return;
+    }
+    const kept =
+      requested === undefined
+        ? undefined
+        : await fromLibrary((library) =>
+            library.keep(
+              docKey(outcome.doc, requested),
+              outcome.doc,
+              Date.now()
+            )
+          );
+    if (current === attempt) read(kept?.doc ?? outcome.doc, kept);
+  };
+
+  const reopen = async ({ key, title, kind }: Listing) => {
+    const current = ++attempt;
+    view = { kind: 'importing', title: kind === 'text' ? '' : title };
+    const existing = await fromLibrary((library) =>
+      library.open(key, Date.now())
+    );
+    if (current !== attempt) return;
+    if (existing !== undefined) return read(existing.doc, existing);
+    view = { kind: 'form', error: UNOPENABLE };
+    void refreshList();
   };
 
   const close = () => {
     attempt++;
     view = { kind: 'form' };
+    void refreshList();
+  };
+
+  const savePlace = (key: DocKey) => (place: Anchor) =>
+    void fromLibrary((library) => library.savePlace(key, place));
+
+  const remove = (key: DocKey) => {
+    const removing = fromLibrary((library) => library.remove(key));
+    listed = listed.filter((other) => other.key !== key);
+    attempt++;
+    view = { kind: 'form' };
+    toast('Removed', {
+      duration: 5000,
+      action: {
+        label: 'Undo',
+        onClick: async () => {
+          const removed = await removing;
+          if (removed === undefined) return;
+          await fromLibrary((library) => library.restore(removed));
+          await refreshList();
+        }
+      }
+    });
   };
 
   const choose = (next: Entry) => {
@@ -89,6 +189,7 @@
   });
 
   onMount(() => {
+    void refreshList();
     if (fileInput !== null) openChosenFile(fileInput);
     openHandoff();
     addEventListener('hashchange', openHandoff);
@@ -169,13 +270,29 @@
     {#if view.error !== undefined}
       <p role="alert" class="text-destructive">{view.error}</p>
     {/if}
+
+    {#if listed.length > 0}
+      <ul class="flex flex-col border-t pt-2">
+        {#each listed as listing (listing.key)}
+          <li class="grid">
+            <Button variant="ghost" size="lg" onclick={() => reopen(listing)}
+              ><span class="w-full truncate text-start">{listing.title}</span
+              ></Button
+            >
+          </li>
+        {/each}
+      </ul>
+    {/if}
   </main>
 {:else}
   {#key attempt}
     <Reader
       title={view.kind === 'importing' ? view.title : view.doc.title}
       doc={view.kind === 'reading' ? view.doc : undefined}
+      start={opened?.place}
       onclose={close}
+      onplace={opened && savePlace(opened.entry.key)}
+      onremove={opened && (() => remove(opened.entry.key))}
     />
   {/key}
 {/if}

@@ -1,0 +1,60 @@
+import { afterEach, beforeEach, expect, jest, test } from 'bun:test';
+import { anchorSaver, parseAnchor, type Anchor } from './anchor';
+
+beforeEach(() => jest.useFakeTimers());
+afterEach(() => jest.useRealTimers());
+
+const recorder = () => {
+  const saved: Anchor[] = [];
+  return { saved, saver: anchorSaver((anchor) => saved.push(anchor), 500) };
+};
+
+test('scrolling saves at most once per wait, with the latest anchor', () => {
+  const { saved, saver } = recorder();
+  saver.note({ index: 1, offset: 0 });
+  jest.advanceTimersByTime(300);
+  saver.note({ index: 2, offset: 40 });
+  expect(saved).toEqual([]);
+  jest.advanceTimersByTime(200);
+  expect(saved).toEqual([{ index: 2, offset: 40 }]);
+  saver.note({ index: 3, offset: 5 });
+  jest.advanceTimersByTime(500);
+  expect(saved).toEqual([
+    { index: 2, offset: 40 },
+    { index: 3, offset: 5 }
+  ]);
+});
+
+test('a flush saves the pending anchor at once and only once', () => {
+  const { saved, saver } = recorder();
+  saver.note({ index: 4, offset: 9 });
+  saver.flush();
+  expect(saved).toEqual([{ index: 4, offset: 9 }]);
+  jest.advanceTimersByTime(1_000);
+  saver.flush();
+  expect(saved).toEqual([{ index: 4, offset: 9 }]);
+});
+
+test('an unchanged anchor is not saved again', () => {
+  const { saved, saver } = recorder();
+  saver.note({ index: 4, offset: 9 });
+  saver.flush();
+  saver.note({ index: 4, offset: 9 });
+  saver.flush();
+  expect(saved).toEqual([{ index: 4, offset: 9 }]);
+});
+
+test('a stored anchor needs two whole, non-negative counts', () => {
+  expect(parseAnchor({ index: 3, offset: 0, top: 9 })).toEqual({
+    index: 3,
+    offset: 0
+  });
+  for (const raw of [
+    undefined,
+    { index: 3 },
+    { index: -1, offset: 0 },
+    { index: 1.5, offset: 0 },
+    { index: '3', offset: 0 }
+  ])
+    expect(parseAnchor(raw)).toBeUndefined();
+});
