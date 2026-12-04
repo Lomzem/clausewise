@@ -465,9 +465,14 @@ const fileUrlPathname = {
         node.name
       );
       const definition = variable?.defs[0];
+      const declaration =
+        /** @type {{ type: string, kind?: string } | null} */ (
+          definition?.parent
+        );
       const init =
         definition?.type === 'Variable' &&
-        definition.parent.kind === 'const' &&
+        (declaration?.type === 'SvelteConstTag' ||
+          declaration?.kind === 'const') &&
         definition.node.id.type === 'Identifier'
           ? definition.node.init
           : undefined;

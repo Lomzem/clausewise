@@ -412,6 +412,15 @@ url = new URL('https://example.com');
 
   expectAllowed('file-url-pathname', [
     [
+      'a Svelte {@const} that holds an absolute https URL',
+      'src/routes/book.svelte',
+      `{#each [1] as _}
+  {@const input = 'https://example.org/book'}
+  <a href={new URL(input, import.meta.url).pathname}>Book</a>
+{/each}
+`
+    ],
+    [
       'a local constant that holds an absolute https URL',
       'src/lib/import/link.test.ts',
       `const BOOK_URL = 'https://example.org/book';
