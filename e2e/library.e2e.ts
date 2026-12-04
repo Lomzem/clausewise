@@ -769,6 +769,20 @@ test('when an older Undo toast closes, focus stays on the newer Undo', async ({
   await expect(saved(page, 'letter')).toBeFocused();
 });
 
+test('when the Undo toast closes with focus on the toast itself, focus goes home', async ({
+  page
+}) => {
+  await openText(page, 'rain.txt', NOTES.rain);
+  await page.getByRole('button', { name: 'Remove' }).focus();
+  await page.keyboard.press('Enter');
+  const undo = page.getByRole('button', { name: 'Undo' });
+  await expect(undo).toBeFocused();
+  await page.keyboard.press('Shift+Tab');
+  await expect(page.locator('[data-sonner-toast]')).toBeFocused();
+  await expect(undo).toBeHidden({ timeout: 8_000 });
+  await expect(page.getByRole('button', { name: 'Paste text' })).toBeFocused();
+});
+
 test('long titles wrap so two documents that differ only at the end look different', async ({
   page
 }) => {

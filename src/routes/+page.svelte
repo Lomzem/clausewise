@@ -183,10 +183,10 @@
     removed: Removed,
     byKeyboard: boolean
   ) => {
-    let action: HTMLElement | undefined;
+    let shown: Element | null | undefined;
     const leave = () => {
       const focused = document.activeElement;
-      if (byKeyboard && (focused === document.body || focused === action))
+      if (byKeyboard && (focused === document.body || shown?.contains(focused)))
         void focusHome();
     };
     const before = new Set(toastActions());
@@ -197,7 +197,9 @@
       onDismiss: leave
     });
     if (byKeyboard)
-      void focusNewAction(before).then((focused) => (action = focused));
+      void focusNewAction(before).then(
+        (focused) => (shown = focused?.closest('[data-sonner-toast]'))
+      );
   };
 
   const undo = async (removed: Removed, byKeyboard: boolean) => {
