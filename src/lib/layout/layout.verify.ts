@@ -64,10 +64,10 @@ describe('layout engine, comprehensive lane', () => {
   }, 60_000);
 
   it.each([
-    ['one 100,000-character paragraph, one word per line', 'x ', 12_500, 1],
-    ['one 100,000-character paragraph', 'x ', 12_500, 40],
-    ['a 100,000-character run of punctuation on one row', '* ', 12_500, 0],
-    ['one 100,000-character list', 'a cat, ', 3_572, 40]
+    ['one 50,000-character paragraph, one word per line', 'x ', 25_000, 1],
+    ['one 50,000-character paragraph', 'x ', 25_000, 40],
+    ['a 50,000-character run of punctuation on one row', '* ', 25_000, 0],
+    ['one 50,000-character list', 'a cat, ', 7_143, 40]
   ])(
     'lays out %s in linear time',
     (label, unit, copies, rowChars) => {
