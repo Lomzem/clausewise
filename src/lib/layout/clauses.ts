@@ -1,6 +1,7 @@
 import {
   isDash,
   isOpeningPunctuation,
+  relativePronouns,
   startsClause,
   startsVerbGroup,
   type Tokens
@@ -214,6 +215,35 @@ export const analyzeSentence = (tokens: Tokens): SentenceAnalysis => {
     startLine(at, nested);
   };
 
+  const closeAtComma = (): boolean => {
+    let popped = false;
+    while (stack.length > 1 && frameBehavior[top().kind].closesOnComma) {
+      const frame = stack.pop()!;
+      popped = true;
+      if (tokens[frame.openedAt - 1]?.text === ',') break;
+    }
+    return popped;
+  };
+
+  const opensNestedPhrase = (comma: number): boolean => {
+    const before = tokens[comma - 1];
+    const after = tokens[comma + 1];
+    if (!before || !after) return false;
+    const afterNoun = before.role === 'noun' || before.role === 'pronoun';
+    if (
+      afterNoun &&
+      relativePronouns.has(after.lower) &&
+      after.lower !== 'that'
+    )
+      return true;
+    if (appositiveFollows(comma)) return true;
+    return markersAt(comma + 1).some(
+      (marker) =>
+        marker.opening === 'interjection' &&
+        tokens[comma + 1 + marker.phrase.length]?.text === ','
+    );
+  };
+
   const popWhile = (closes: (frame: Frame) => boolean): boolean => {
     let popped = false;
     while (stack.length > 1 && closes(top())) {
@@ -363,8 +393,7 @@ export const analyzeSentence = (tokens: Tokens): SentenceAnalysis => {
   const handlePunctuation = (at: number): void => {
     const text = tokens[at]!.text;
     if (text === ',') {
-      if (popWhile((frame) => frameBehavior[frame.kind].closesOnComma))
-        resume = true;
+      if (!opensNestedPhrase(at) && closeAtComma()) resume = true;
       else if (
         top().lastVerb !== undefined &&
         tokens[at + 1]?.kind !== 'punctuation' &&
