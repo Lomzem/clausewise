@@ -12,7 +12,7 @@
   import type { Doc, Source } from '#lib/document.js';
   import { sourceFromHash } from '#lib/import/handoff.js';
   import { parseLink } from '#lib/import/link.js';
-  import { docKey, sourceKey, type DocKey } from '#lib/library/key.js';
+  import { docKey, sourceKey } from '#lib/library/key.js';
   import type {
     Entry as Listing,
     LibraryError,
@@ -137,7 +137,7 @@
     const current = ++attempt;
     view = { kind: 'importing', title: kind === 'text' ? '' : title };
     const existing = await fromLibrary((library) =>
-      library.open(key, Date.now())
+      library.openSaved(key, Date.now())
     );
     if (current !== attempt) return;
     if (existing !== undefined) return read(existing.doc, existing);
@@ -162,17 +162,17 @@
     (savedList?.querySelector('button') ?? pasteButton)?.focus();
   };
 
-  const focusInToast = () =>
-    document.activeElement === document.body ||
-    document.activeElement?.closest('[data-sonner-toaster]') != null;
+  const toastActions = () =>
+    document.querySelectorAll<HTMLElement>('[data-sonner-toast] [data-button]');
 
-  const focusToastAction = async () => {
+  const focusNewAction = async (before: ReadonlySet<HTMLElement>) => {
     for (let frame = 0; frame < 10; frame += 1) {
       await new Promise(requestAnimationFrame);
-      const action = document.querySelector<HTMLElement>(
-        '[data-sonner-toast][data-front="true"] [data-button]'
-      );
-      if (action !== null) return action.focus();
+      const action = [...toastActions()].find((button) => !before.has(button));
+      if (action !== undefined) {
+        action.focus();
+        return action;
+      }
     }
   };
 
@@ -183,14 +183,21 @@
     removed: Removed,
     byKeyboard: boolean
   ) => {
+    let action: HTMLElement | undefined;
+    const leave = () => {
+      const focused = document.activeElement;
+      if (byKeyboard && (focused === document.body || focused === action))
+        void focusHome();
+    };
+    const before = new Set(toastActions());
     show(message, {
       duration: TOAST_MS,
       action: { label, onClick: () => void undo(removed, byKeyboard) },
-      onAutoClose: () => {
-        if (byKeyboard && focusInToast()) void focusHome();
-      }
+      onAutoClose: leave,
+      onDismiss: leave
     });
-    if (byKeyboard) void focusToastAction();
+    if (byKeyboard)
+      void focusNewAction(before).then((focused) => (action = focused));
   };
 
   const undo = async (removed: Removed, byKeyboard: boolean) => {
@@ -207,11 +214,11 @@
     if (byKeyboard) await focusHome();
   };
 
-  const remove = async (key: DocKey, byKeyboard: boolean) => {
+  const remove = async ({ key, id }: Listing, byKeyboard: boolean) => {
     listed = listed.filter((other) => other.key !== key);
     attempt++;
     view = { kind: 'form' };
-    const removed = await fromLibrary((library) => library.remove(key));
+    const removed = await fromLibrary((library) => library.remove(key, id));
     if (removed?.saved !== undefined)
       return offerRestore(toast, 'Removed', 'Undo', removed, byKeyboard);
     if (removed === undefined) toast.error(UNREMOVABLE);
@@ -350,7 +357,7 @@
       onclose={close}
       onplace={opened && savePlace(opened.entry)}
       onremove={opened &&
-        ((byKeyboard) => void remove(opened.entry.key, byKeyboard))}
+        ((byKeyboard) => void remove(opened.entry, byKeyboard))}
     />
   {/key}
 {/if}

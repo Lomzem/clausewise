@@ -235,6 +235,18 @@ export const open = (
     )
   );
 
+export const openSaved = (
+  key: DocKey,
+  now: number
+): Effect.Effect<Saved | undefined, LibraryError> =>
+  transaction('readwrite', (stores) =>
+    readSaved(
+      stores,
+      key,
+      (saved) => saved && touch(stores.entries, saved, now)
+    )
+  );
+
 export const keep = (
   key: DocKey,
   requested: DocKey,
@@ -242,6 +254,7 @@ export const keep = (
   now: number
 ): Effect.Effect<Saved, LibraryError> =>
   transaction('readwrite', (stores) => {
+    stores.aliases.delete(key);
     if (requested !== key) putAlias(stores, requested, key, true);
     const fresh: Saved = {
       entry: {
@@ -281,17 +294,26 @@ export const savePlace = (
     return () => written;
   });
 
-export const remove = (key: DocKey): Effect.Effect<Removed, LibraryError> =>
+export const remove = (
+  key: DocKey,
+  id: string
+): Effect.Effect<Removed, LibraryError> =>
   transaction('readwrite', (stores) => {
-    const saved = readSaved(stores, key, (found) => found);
-    const aliases = stores.aliases.index(ALIAS_TARGET).getAllKeys(key);
-    stores.entries.delete(key);
-    stores.docs.delete(key);
-    stores.places.delete(key);
-    aliases.onsuccess = () => {
-      for (const from of aliases.result) stores.aliases.delete(from);
+    let removed: Removed = { saved: undefined, aliases: [] };
+    const entry = stores.entries.get(key);
+    entry.onsuccess = () => {
+      if (parseEntry(entry.result)?.id !== id) return;
+      const saved = readSaved(stores, key, (found) => found);
+      const aliases = stores.aliases.index(ALIAS_TARGET).getAllKeys(key);
+      stores.entries.delete(key);
+      stores.docs.delete(key);
+      stores.places.delete(key);
+      aliases.onsuccess = () => {
+        for (const from of aliases.result) stores.aliases.delete(from);
+        removed = { saved: saved(), aliases: aliases.result as DocKey[] };
+      };
     };
-    return () => ({ saved: saved(), aliases: aliases.result as DocKey[] });
+    return () => removed;
   });
 
 export const restore = ({
@@ -305,6 +327,7 @@ export const restore = ({
     const existing = stores.entries.getKey(entry.key);
     existing.onsuccess = () => {
       if (existing.result !== undefined) return;
+      stores.aliases.delete(entry.key);
       stores.entries.put(entry);
       stores.docs.put(doc, entry.key);
       if (place !== undefined) stores.places.put(place, entry.key);

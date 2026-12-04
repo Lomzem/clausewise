@@ -697,6 +697,78 @@ test('when the Undo toast closes by itself, focus goes to the import controls', 
   await expect(page.getByRole('button', { name: 'Paste text' })).toBeFocused();
 });
 
+test('Remove in an old reader leaves the copy another tab imported again', async ({
+  page,
+  context
+}) => {
+  await openText(page, 'rain.txt', NOTES.rain);
+  const other = await context.newPage();
+  await other.goto('./');
+  await saved(other, 'rain').click();
+  await removeOpenDocument(other);
+  await openText(other, 'storm.txt', NOTES.rain);
+  await close(other);
+
+  await page.getByRole('button', { name: 'Remove' }).click();
+  await expect(page.getByRole('button', { name: 'Paste text' })).toBeVisible();
+  await page.waitForTimeout(500);
+  await expect(page.getByRole('button', { name: 'Undo' })).toHaveCount(0);
+  await page.reload();
+  await expect(library(page)).toHaveText(['storm']);
+});
+
+test('a stale row for a document another tab removed does not open the copy its link once redirected to', async ({
+  page,
+  context
+}) => {
+  await routeRedirects(page, {
+    [PHRASE_URL]: [ARTICLE_URL, ARTICLE],
+    [TERM_URL]: [PHRASE_URL, PHRASE]
+  });
+  const heading = article(page).getByRole('heading', { level: 1 });
+  await page.goto(`./#url=${encodeURIComponent(PHRASE_URL)}`);
+  await expect(heading).toHaveText('Clause');
+  await close(page);
+  await page.goto(`./#url=${encodeURIComponent(TERM_URL)}`);
+  await expect(heading).toHaveText('Phrase');
+  await close(page);
+  await expect(library(page)).toHaveText(['Phrase', 'Clause']);
+  const other = await context.newPage();
+  await other.goto('./');
+  await saved(other, 'Phrase').click();
+  await removeOpenDocument(other);
+
+  await saved(page, 'Phrase').click();
+  await expect(page.getByText("This couldn't be opened.")).toBeVisible();
+  await expect(heading).toHaveCount(0);
+  await expect(library(page)).toHaveText(['Clause']);
+});
+
+test('when an older Undo toast closes, focus stays on the newer Undo', async ({
+  page
+}) => {
+  await saveNotes(page);
+  for (const title of ['rain', 'fire']) {
+    await saved(page, title).click();
+    await page.getByRole('button', { name: 'Remove' }).focus();
+    await page.keyboard.press('Enter');
+    await expect(page.locator(':focus')).toHaveText('Undo');
+    if (title === 'rain') await page.waitForTimeout(1_500);
+  }
+  await page.waitForFunction(
+    () =>
+      document.querySelectorAll('[data-sonner-toast] [data-button]').length ===
+      1,
+    undefined,
+    { polling: 'raf', timeout: 8_000 }
+  );
+  await expect(page.locator(':focus')).toHaveText('Undo');
+  await expect(page.getByRole('button', { name: 'Undo' })).toBeHidden({
+    timeout: 8_000
+  });
+  await expect(saved(page, 'letter')).toBeFocused();
+});
+
 test('long titles wrap so two documents that differ only at the end look different', async ({
   page
 }) => {
