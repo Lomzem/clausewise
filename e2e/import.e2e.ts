@@ -23,7 +23,19 @@ trailer <</Root 1 0 R>>
 test.use({ serviceWorkers: 'block' });
 
 const visibleLines = async (page: Page) =>
-  (await page.locator('body').innerText())
+  (
+    await page
+      .locator('body')
+      .evaluate((body: HTMLElement) =>
+        [...body.querySelectorAll<HTMLElement>('p[data-rows]')].reduce(
+          (text, paragraph) =>
+            text.replace(paragraph.innerText, () =>
+              paragraph.innerText.replace(/\s*\n\s*/g, ' ')
+            ),
+          body.innerText
+        )
+      )
+  )
     .split('\n')
     .map((line) => line.trim())
     .filter((line) => line !== '');

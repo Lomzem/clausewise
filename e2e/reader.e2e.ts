@@ -1,0 +1,420 @@
+import { readFileSync } from 'node:fs';
+import { expect, test, type Locator, type Page } from '@playwright/test';
+
+const CHAPTER = readFileSync(
+  new URL(
+    '../src/lib/layout/corpus/chapter-scandal-in-bohemia.txt',
+    import.meta.url
+  )
+);
+const SHORT = [
+  'When the rain stopped, the children who had waited all morning ran into the garden because the sun was finally out.',
+  'She did not answer the letter that arrived on Monday, although she had read it twice before lunch.',
+  'Holmes, who had been sitting quietly by the fire, rose and walked slowly to the window.'
+].join('\n\n');
+const SHEET_TEXT = [
+  'Text settings',
+  'Text size',
+  'Line spacing',
+  'Tight',
+  'Normal',
+  'Loose',
+  'Column width',
+  'Narrow',
+  'Medium',
+  'Wide',
+  'Font',
+  'Sans',
+  'Serif',
+  'Word colors',
+  'On',
+  'Off',
+  'Close'
+];
+
+test.use({ serviceWorkers: 'block' });
+
+const article = (page: Page) => page.locator('article:not([aria-busy])');
+const paragraphs = (page: Page) => article(page).locator('p');
+const rows = (page: Page) => article(page).locator('[data-depth]');
+
+const shot = (page: Page, name: string) =>
+  page.screenshot({ path: `test-results/screens/${name}.png` });
+
+const holdLayout = async (page: Page) => {
+  let release = () => {};
+  const held = new Promise<void>((resolve) => (release = resolve));
+  await page.route('**/workers/layout.worker-*', async (route) => {
+    await held;
+    await route.continue();
+  });
+  return release;
+};
+
+const openText = async (page: Page, name: string, text: string | Buffer) => {
+  await page.goto('./');
+  await page.getByLabel('Choose file').setInputFiles({
+    name,
+    mimeType: 'text/plain',
+    buffer: Buffer.isBuffer(text) ? text : Buffer.from(text)
+  });
+  await expect(paragraphs(page).first()).toBeVisible();
+};
+
+const laidOut = (page: Page) =>
+  expect(article(page).locator('p:not([data-rows])')).toHaveCount(0, {
+    timeout: 20_000
+  });
+
+const visibleLines = async (locator: Locator) =>
+  (await locator.innerText())
+    .split('\n')
+    .map((line) => line.trim())
+    .filter((line) => line !== '');
+
+const colorOf = (page: Page, value: string) =>
+  page.evaluate((value) => {
+    const probe = document.createElement('span');
+    probe.style.color = value;
+    document.body.append(probe);
+    const color = getComputedStyle(probe).color;
+    probe.remove();
+    return color;
+  }, value);
+
+const wrappedRows = (page: Page) =>
+  rows(page).evaluateAll((elements) =>
+    elements
+      .filter((row) => {
+        const lineHeight = Number.parseFloat(getComputedStyle(row).lineHeight);
+        return row.getBoundingClientRect().height > lineHeight * 1.5;
+      })
+      .map((row) => row.textContent)
+  );
+
+const longestRow = (page: Page) =>
+  rows(page).evaluateAll((elements) =>
+    Math.max(...elements.map((row) => row.textContent?.length ?? 0))
+  );
+
+const topParagraph = (page: Page) =>
+  page.evaluate(() => {
+    const line = document
+      .querySelector('header')!
+      .getBoundingClientRect().bottom;
+    const all = [...document.querySelectorAll('article p')];
+    const index = all.findIndex(
+      (paragraph) => paragraph.getBoundingClientRect().bottom > line
+    );
+    return { index, top: all[index]!.getBoundingClientRect().top };
+  });
+
+const topOf = (page: Page, index: number) =>
+  paragraphs(page)
+    .nth(index)
+    .evaluate((paragraph) => paragraph.getBoundingClientRect().top);
+
+const scrollToMiddle = (page: Page) =>
+  page.evaluate(() => scrollTo(0, document.body.scrollHeight / 2));
+
+const openSettings = async (page: Page) => {
+  await page.getByRole('button', { name: 'Text settings' }).click();
+  const sheet = page.getByRole('dialog', { name: 'Text settings' });
+  await expect(sheet).toBeVisible();
+  await page.evaluate(() =>
+    Promise.all(document.getAnimations().map((animation) => animation.finished))
+  );
+  return sheet;
+};
+
+const expectTapTargets = async (locator: Locator) => {
+  const boxes = await locator.evaluateAll((elements) =>
+    elements.map((element) => {
+      const { width, height } = element.getBoundingClientRect();
+      return {
+        name: element.getAttribute('aria-label') ?? element.textContent?.trim(),
+        width,
+        height
+      };
+    })
+  );
+  expect(boxes.length).toBeGreaterThan(0);
+  for (const box of boxes) {
+    expect(box.width, `${box.name} width`).toBeGreaterThanOrEqual(44);
+    expect(box.height, `${box.name} height`).toBeGreaterThanOrEqual(44);
+  }
+};
+
+test('text shows at once and each paragraph becomes indented, colored rows when its layout arrives', async ({
+  page
+}) => {
+  const release = await holdLayout(page);
+  await openText(page, 'rain.txt', SHORT);
+  await expect(paragraphs(page)).toHaveCount(3);
+  await expect(rows(page)).toHaveCount(0);
+  expect(await visibleLines(page.locator('body'))).toEqual([
+    'Close',
+    'rain',
+    ...SHORT.split('\n\n')
+  ]);
+  release();
+
+  await laidOut(page);
+  const rowTexts = await rows(page).allInnerTexts();
+  expect(await visibleLines(page.locator('body'))).toEqual([
+    'Close',
+    'rain',
+    ...rowTexts
+  ]);
+  const byParagraph = await paragraphs(page).evaluateAll((elements) =>
+    elements.map((paragraph) =>
+      [...paragraph.querySelectorAll('[data-depth]')]
+        .map((row) => row.textContent?.trim())
+        .join(' ')
+    )
+  );
+  expect(byParagraph).toEqual(SHORT.split('\n\n'));
+  expect(rowTexts.length).toBeGreaterThan(6);
+
+  const indents = await rows(page).evaluateAll((elements) =>
+    elements.map((row) => ({
+      depth: Number(row.getAttribute('data-depth')),
+      left: row.firstElementChild!.getBoundingClientRect().left
+    }))
+  );
+  const leftAt = (depth: number) =>
+    indents.find((row) => row.depth === depth)?.left;
+  expect(new Set(indents.map((row) => row.depth)).size).toBeGreaterThan(1);
+  for (const { depth, left } of indents) {
+    for (const other of indents.filter((row) => row.depth < depth))
+      expect(left).toBeGreaterThan(other.left);
+    expect(left).toBe(leftAt(depth));
+  }
+
+  const roleColor = (role: string) =>
+    article(page)
+      .locator(`[data-role="${role}"]`)
+      .first()
+      .evaluate((token) => getComputedStyle(token).color);
+  const foreground = await colorOf(page, 'var(--color-foreground)');
+  expect(await roleColor('noun')).toBe(
+    await colorOf(page, 'var(--color-pos-noun)')
+  );
+  expect(await roleColor('verb')).toBe(
+    await colorOf(page, 'var(--color-pos-verb)')
+  );
+  expect(await roleColor('noun')).not.toBe(foreground);
+  expect(await roleColor('punctuation')).toBe(foreground);
+  expect(await wrappedRows(page)).toEqual([]);
+});
+
+test('first paint shows the text before the worker returns any layout', async ({
+  page
+}) => {
+  await page.addInitScript(() => {
+    const marks: Record<string, number> = {};
+    Object.assign(window, { marks });
+    const watch = () => {
+      if (marks.text === undefined && document.querySelector('article p'))
+        marks.text = performance.now();
+      if (marks.rows === undefined && document.querySelector('p[data-rows]'))
+        marks.rows = performance.now();
+      if (marks.rows === undefined) requestAnimationFrame(watch);
+    };
+    requestAnimationFrame(watch);
+  });
+  await openText(page, 'chapter.txt', CHAPTER);
+  await expect(paragraphs(page).first()).toHaveAttribute('data-rows', '', {
+    timeout: 20_000
+  });
+  const marks = await page.evaluate(
+    () => (window as unknown as { marks: { text: number; rows: number } }).marks
+  );
+  test.info().annotations.push({
+    type: 'first paint',
+    description: `text at ${marks.text.toFixed(0)} ms, first rows at ${marks.rows.toFixed(0)} ms (${(marks.rows - marks.text).toFixed(0)} ms later)`
+  });
+  console.log(
+    `first paint: text ${marks.text.toFixed(0)} ms, rows ${marks.rows.toFixed(0)} ms`
+  );
+  expect(marks.text).toBeLessThan(marks.rows);
+});
+
+test('rows near the viewport come first and the top paragraph stays put as rows replace text', async ({
+  page
+}) => {
+  const release = await holdLayout(page);
+  await openText(page, 'chapter.txt', CHAPTER);
+  await scrollToMiddle(page);
+  const before = await topParagraph(page);
+  const heightBefore = await page.evaluate(() => document.body.scrollHeight);
+  await page.evaluate(() => {
+    const order: number[] = [];
+    Object.assign(window, { order });
+    const all = [...document.querySelectorAll('article p')];
+    new MutationObserver((records) => {
+      for (const record of records)
+        if (record.attributeName === 'data-rows')
+          order.push(all.indexOf(record.target as Element));
+    }).observe(document.querySelector('article')!, {
+      subtree: true,
+      attributeFilter: ['data-rows']
+    });
+  });
+  release();
+
+  await laidOut(page);
+  expect(await page.evaluate(() => document.body.scrollHeight)).toBeGreaterThan(
+    heightBefore
+  );
+  expect(Math.abs((await topOf(page, before.index)) - before.top)).toBeLessThan(
+    1
+  );
+  const order = await page.evaluate(
+    () => (window as unknown as { order: number[] }).order
+  );
+  expect(order.indexOf(before.index)).toBeLessThan(
+    order.indexOf(before.index + 40)
+  );
+  expect(order.indexOf(before.index)).toBeLessThan(
+    order.indexOf(before.index - 40)
+  );
+  expect(await wrappedRows(page)).toEqual([]);
+});
+
+test('rotating the phone lays the rows out again for the wider column', async ({
+  page
+}) => {
+  await openText(page, 'chapter.txt', CHAPTER);
+  await laidOut(page);
+  const portrait = await longestRow(page);
+  const { width, height } = page.viewportSize()!;
+  await page.setViewportSize({ width: height, height: width });
+  await expect.poll(() => longestRow(page)).toBeGreaterThan(portrait * 1.2);
+  await laidOut(page);
+  expect(await wrappedRows(page)).toEqual([]);
+});
+
+test('the settings sheet changes type live, keeps the reading place, and remembers the choices', async ({
+  page
+}) => {
+  await openText(page, 'chapter.txt', CHAPTER);
+  await laidOut(page);
+  await expectTapTargets(page.locator('header button'));
+  await scrollToMiddle(page);
+
+  const sheet = await openSettings(page);
+  expect(await visibleLines(sheet)).toEqual(SHEET_TEXT);
+  await expectTapTargets(sheet.getByRole('button'));
+  await expectTapTargets(sheet.locator('[data-slot="toggle-group-item"]'));
+
+  const paragraph = paragraphs(page).first();
+  const style = (property: 'fontSize' | 'lineHeight' | 'fontFamily') =>
+    paragraph.evaluate(
+      (element, property) => getComputedStyle(element)[property],
+      property
+    );
+  const columnWidth = () =>
+    paragraph.evaluate((element) => element.getBoundingClientRect().width);
+
+  const size = Number.parseFloat(await style('fontSize'));
+  const anchor = await topParagraph(page);
+  const longest = await longestRow(page);
+  await sheet.getByRole('button', { name: 'Larger text' }).click();
+  expect(Number.parseFloat(await style('fontSize'))).toBeGreaterThan(size);
+  expect(Math.abs((await topOf(page, anchor.index)) - anchor.top)).toBeLessThan(
+    1
+  );
+  await expect.poll(() => longestRow(page)).toBeLessThan(longest);
+
+  const leading = Number.parseFloat(await style('lineHeight'));
+  await sheet.getByRole('radio', { name: 'Loose' }).click();
+  expect(Number.parseFloat(await style('lineHeight'))).toBeGreaterThan(leading);
+
+  const width = await columnWidth();
+  await sheet.getByRole('radio', { name: 'Narrow' }).click();
+  expect(await columnWidth()).toBeLessThan(width);
+
+  await sheet.getByRole('radio', { name: 'Serif' }).click();
+  expect(await style('fontFamily')).not.toContain('Geist');
+
+  await sheet.getByRole('radio', { name: 'Off' }).click();
+  const noun = article(page).locator('[data-role="noun"]').first();
+  expect(await noun.evaluate((token) => getComputedStyle(token).color)).toBe(
+    await colorOf(page, 'var(--color-foreground)')
+  );
+
+  await sheet.getByRole('radio', { name: 'Off' }).click();
+  await expect(sheet.getByRole('radio', { name: 'Off' })).toBeChecked();
+
+  const chosen = {
+    fontSize: await style('fontSize'),
+    lineHeight: await style('lineHeight'),
+    fontFamily: await style('fontFamily'),
+    width: await columnWidth()
+  };
+  await openText(page, 'chapter.txt', CHAPTER);
+  expect({
+    fontSize: await style('fontSize'),
+    lineHeight: await style('lineHeight'),
+    fontFamily: await style('fontFamily'),
+    width: await columnWidth()
+  }).toEqual(chosen);
+  await laidOut(page);
+  expect(await noun.evaluate((token) => getComputedStyle(token).color)).toBe(
+    await colorOf(page, 'var(--color-foreground)')
+  );
+});
+
+test('the reader works and its settings apply when storage throws', async ({
+  page
+}) => {
+  await page.addInitScript(() => {
+    Object.defineProperty(window, 'localStorage', {
+      get() {
+        throw new DOMException('Storage is blocked.', 'SecurityError');
+      }
+    });
+  });
+  await openText(page, 'rain.txt', SHORT);
+  await laidOut(page);
+  const sheet = await openSettings(page);
+  await sheet.getByRole('radio', { name: 'Serif' }).click();
+  expect(
+    await paragraphs(page)
+      .first()
+      .evaluate((element) => getComputedStyle(element).fontFamily)
+  ).not.toContain('Geist');
+});
+
+for (const scheme of ['light', 'dark'] as const) {
+  test.describe(`${scheme} screens`, () => {
+    test.use({ colorScheme: scheme });
+
+    test(`the reader states in ${scheme}`, async ({ page }) => {
+      const release = await holdLayout(page);
+      await openText(page, 'chapter.txt', CHAPTER);
+      await shot(page, `reader-plain-${scheme}`);
+      release();
+      await laidOut(page);
+      const longest = await longestRow(page);
+      await shot(page, `reader-rows-${scheme}`);
+
+      const sheet = await openSettings(page);
+      await shot(page, `reader-settings-${scheme}`);
+      await sheet.getByRole('radio', { name: 'Off' }).click();
+      await sheet.getByRole('button', { name: 'Close' }).click();
+      await expect(sheet).toBeHidden();
+      await shot(page, `reader-colors-off-${scheme}`);
+
+      await openSettings(page);
+      await sheet.getByRole('radio', { name: 'On' }).click();
+      await sheet.getByRole('button', { name: 'Larger text' }).click();
+      await sheet.getByRole('button', { name: 'Larger text' }).click();
+      await sheet.getByRole('button', { name: 'Close' }).click();
+      await expect(sheet).toBeHidden();
+      await expect.poll(() => longestRow(page)).toBeLessThan(longest);
+      await shot(page, `reader-larger-${scheme}`);
+    });
+  });
+}

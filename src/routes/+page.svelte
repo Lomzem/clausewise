@@ -5,11 +5,11 @@
   import { page } from '$app/state';
   import { Button } from '#lib/components/ui/button/index.js';
   import { Input } from '#lib/components/ui/input/index.js';
-  import { Skeleton } from '#lib/components/ui/skeleton/index.js';
   import { Textarea } from '#lib/components/ui/textarea/index.js';
   import type { Doc, Source } from '#lib/document.js';
   import { sourceFromHash } from '#lib/import/handoff.js';
   import { parseLink } from '#lib/import/link.js';
+  import Reader from '#lib/reader/reader.svelte';
 
   type Entry = 'choose' | 'text' | 'link';
   type View =
@@ -100,8 +100,8 @@
   <title>{view.kind === 'reading' ? view.doc.title : 'clausewise'}</title>
 </svelte:head>
 
-<main class="mx-auto flex min-h-svh max-w-prose flex-col gap-4 p-6">
-  {#if view.kind === 'form'}
+{#if view.kind === 'form'}
+  <main class="mx-auto flex min-h-svh max-w-prose flex-col gap-4 p-6">
     <div class="flex flex-col gap-2">
       <Button
         variant="outline"
@@ -169,42 +169,11 @@
     {#if view.error !== undefined}
       <p role="alert" class="text-destructive">{view.error}</p>
     {/if}
-  {:else}
-    <div>
-      <Button variant="ghost" size="lg" onclick={close}>Close</Button>
-    </div>
-    {#if view.kind === 'importing'}
-      <article aria-busy="true" class="flex flex-col gap-4">
-        {#if view.title !== ''}
-          <h1 class="text-2xl font-semibold tracking-tight">{view.title}</h1>
-        {/if}
-        <div class="flex flex-col gap-2">
-          <div class="grid h-4 w-full"><Skeleton /></div>
-          <div class="grid h-4 w-full"><Skeleton /></div>
-          <div class="grid h-4 w-11/12"><Skeleton /></div>
-          <div class="grid h-4 w-2/3"><Skeleton /></div>
-        </div>
-      </article>
-    {:else}
-      <article class="flex flex-col gap-4">
-        {#if view.doc.origin.kind !== 'text'}
-          <h1 class="text-2xl font-semibold tracking-tight">
-            {view.doc.title}
-          </h1>
-        {/if}
-        {#each view.doc.sections as section, index (index)}
-          <section class="flex flex-col gap-3">
-            {#if section.title !== undefined}
-              <h2 class="text-xl font-semibold tracking-tight">
-                {section.title}
-              </h2>
-            {/if}
-            {#each section.paragraphs as paragraph, at (at)}
-              <p>{paragraph}</p>
-            {/each}
-          </section>
-        {/each}
-      </article>
-    {/if}
-  {/if}
-</main>
+  </main>
+{:else}
+  <Reader
+    title={view.kind === 'importing' ? view.title : view.doc.title}
+    doc={view.kind === 'reading' ? view.doc : undefined}
+    onclose={close}
+  />
+{/if}

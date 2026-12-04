@@ -15,5 +15,6 @@ export default defineConfig({
       adapter: adapter({ fallback: '404.html' }),
       paths: { base: basePath }
     })
-  ]
+  ],
+  worker: { format: 'es' }
 });
