@@ -20,3 +20,8 @@ pre-commit:
           exit 0
         fi
         gitleaks git --staged --redact --no-banner
+
+pre-push:
+  jobs:
+    - name: fast lane under 10 seconds
+      run: scripts/time-limit.sh bun run ci
