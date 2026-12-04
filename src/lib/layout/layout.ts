@@ -16,22 +16,25 @@ const layoutSentence = (
   maxChars: number
 ): Line[] => {
   const { lines, roles } = analyzeSentence(sentence);
-  return lines
-    .flatMap(({ start, depth }, index) =>
-      wrapSpan(
-        sentence,
-        roles,
-        { depth, start, end: lines[index + 1]?.start ?? sentence.length },
-        maxChars
-      )
-    )
-    .map(({ depth, start, end }) => ({
+  return lines.flatMap(({ start: clauseStart, depth }, index) =>
+    wrapSpan(
+      sentence,
+      roles,
+      {
+        depth,
+        start: clauseStart,
+        end: lines[index + 1]?.start ?? sentence.length
+      },
+      maxChars
+    ).map(({ depth, start, end }) => ({
       depth,
       startsSentence: start === 0,
+      continues: start !== clauseStart,
       tokens: sentence
         .slice(start, end)
         .map((token, offset) => toToken(token, roles[start + offset]!))
-    }));
+    }))
+  );
 };
 
 export const layoutParagraphs = (

@@ -50,6 +50,20 @@ describe('layoutParagraph is lossless', () => {
     ]);
   });
 
+  it('flags wrap continuations and no clause starts', () => {
+    const lines = layoutParagraph(
+      'The man who called went over the lazy dog in the garden behind the old house.',
+      { maxChars: 30 }
+    );
+    expect(lines.map((line) => [lineText(line), line.continues])).toEqual([
+      ['The man', false],
+      ['who called', false],
+      ['went over the lazy dog', false],
+      ['in the garden', true],
+      ['behind the old house.', true]
+    ]);
+  });
+
   it('lays out a batch of paragraphs as it lays out each one alone', () => {
     const texts = golden.map((entry) => entry.text);
     expect(layoutParagraphs(texts, { maxChars: 40 })).toEqual(

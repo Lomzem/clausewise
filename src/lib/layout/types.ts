@@ -28,6 +28,7 @@ export type Token = {
 export type Line = {
   readonly depth: Depth;
   readonly startsSentence: boolean;
+  readonly continues: boolean;
   readonly tokens: readonly Token[];
 };
 
