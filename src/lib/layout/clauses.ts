@@ -57,7 +57,8 @@ type Opening =
   | 'relativeThat'
   | 'coordinator'
   | 'interjection'
-  | 'introducer';
+  | 'introducer'
+  | 'preposition';
 
 type Marker = { readonly phrase: readonly string[]; readonly opening: Opening };
 
@@ -85,6 +86,7 @@ const markers: readonly Marker[] = [
       'i fear, i hope, you know, you see, it seems, perhaps, unfortunately, ' +
       'fortunately, naturally, apparently, surely'
   ),
+  ...phrases('preposition', 'because of'),
   ...phrases(
     'introducer',
     'such as, for example, for instance, including, e.g., i.e., namely'
@@ -382,6 +384,10 @@ export const analyzeSentence = (tokens: Tokens): SentenceAnalysis => {
       if (after !== undefined && !interjectionEnds.has(after.text))
         return false;
       push('parenthetical', at, deeper(top().depth));
+      return true;
+    },
+    preposition: (at) => {
+      roles[at] = 'preposition';
       return true;
     },
     introducer: (at) => {

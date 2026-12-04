@@ -62,6 +62,9 @@ describe('roles', () => {
     expect(roleOf('Since you asked, I will tell you.', 'Since')).toBe(
       'conjunction'
     );
+    expect(roleOf('We stayed home because of the rain.', 'because')).toBe(
+      'preposition'
+    );
   });
 
   it.each<readonly [string, Role]>([

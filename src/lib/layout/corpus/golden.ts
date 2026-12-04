@@ -103,6 +103,15 @@ We stayed inside
 `
   },
   {
+    id: 'because-of-is-a-preposition',
+    tier: 'must',
+    text: 'We stayed home because of the rain. Because of the rain, we stayed home.',
+    expected: layout`
+We stayed home because of the rain.
+Because of the rain, we stayed home.
+`
+  },
+  {
     id: 'subordinate-fronted-although',
     tier: 'must',
     text: 'Although the road was icy, we drove to town.',
