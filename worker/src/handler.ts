@@ -127,7 +127,7 @@ const readCapped = async (body: ReadableStream<Uint8Array>) => {
     size += value.byteLength;
     if (size > MAX_BODY_BYTES) {
       await reader.cancel();
-      throw new FetchFailure(413, 'The page is larger than 5 MB');
+      throw new FetchFailure(413, 'The page is larger than 5 MiB');
     }
     chunks.push(value);
   }
