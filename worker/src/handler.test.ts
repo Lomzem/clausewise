@@ -67,6 +67,12 @@ const charsetCases: ReadonlyArray<
     'café'
   ],
   [
+    'the charset parameter, not one with a space before its equals sign',
+    'text/html; charset =utf-8; charset=windows-1252',
+    [...ascii('caf'), E_ACUTE_LATIN1],
+    'café'
+  ],
+  [
     'a charset only inside a quoted parameter value',
     'text/html; profile="a;charset=utf-8"; charset=windows-1252',
     [...ascii('caf'), E_ACUTE_LATIN1],

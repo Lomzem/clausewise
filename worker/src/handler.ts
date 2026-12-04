@@ -79,7 +79,7 @@ const contentTypeCharset = (contentType: string) => {
     const end = nameEnd === -1 ? contentType.length : at + 1 + nameEnd;
     const name = contentType
       .slice(at + 1, end)
-      .trim()
+      .trimStart()
       .toLowerCase();
     if (contentType[end] !== '=') {
       at = end;
