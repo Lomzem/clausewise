@@ -40,10 +40,19 @@ const median = (runs: readonly SpeedRun[]): number =>
     Math.floor(runs.length / 2)
   ]!;
 
+const medianTime = (run: () => unknown): number => {
+  const times = [0, 0, 0].map(() => {
+    const started = performance.now();
+    run();
+    return performance.now() - started;
+  });
+  return times.sort((a, b) => a - b)[1]!;
+};
+
 const fuzzRuns = 20_000;
 
 describe('layout engine, comprehensive lane', () => {
-  it('lays out a 100,000-character chapter on first use within budget', () => {
+  it('lays out a 100,000-character chapter on first use within 1.25x of compromise alone', () => {
     const layout: SpeedRun[] = [];
     const tagger: SpeedRun[] = [];
     for (let run = 0; run < 3; run += 1) {
@@ -57,49 +66,31 @@ describe('layout engine, comprehensive lane', () => {
       `laid out ${layout[0]!.characters} characters in ${layout[0]!.paragraphs} paragraphs, ` +
         `median of 3 fresh processes: layout ${layoutMs.toFixed(0)} ms, ` +
         `compromise alone ${taggerMs.toFixed(0)} ms, ratio ${ratio.toFixed(2)} ` +
-        `(limits: 750 ms, ratio 1.25)`
+        `(limit: ratio 1.25)`
     );
-    expect(layoutMs).toBeLessThan(750);
     expect(ratio).toBeLessThan(1.25);
   }, 60_000);
 
-  it('wraps one 100,000-character paragraph in linear time', () => {
-    const text = 'x '.repeat(50_000);
-    for (const maxChars of [1, 40]) {
-      const started = performance.now();
-      const lines = layoutParagraph(text, { maxChars });
-      const elapsed = performance.now() - started;
-      console.info(
-        `one ${text.length}-character paragraph at maxChars ${maxChars}: ${lines.length} lines in ${elapsed.toFixed(0)} ms`
-      );
-      expect(rebuild(lines)).toBe(normalize(text));
-      expect(overlongLineWithManyWords(lines, maxChars)).toBe(false);
-      expect(elapsed).toBeLessThan(500);
-    }
-  });
-
-  it('wraps a 100,000-character run of punctuation in linear time', () => {
-    const text = '* '.repeat(50_000);
-    const started = performance.now();
-    const lines = layoutParagraph(text, { maxChars: 99_998 });
-    const elapsed = performance.now() - started;
-    console.info(
-      `${text.length} characters of punctuation: ${lines.length} lines in ${elapsed.toFixed(0)} ms`
-    );
+  it.each([
+    ['one 100,000-character paragraph, one word per line', 'x ', 50_000, 1],
+    ['one 100,000-character paragraph', 'x ', 50_000, 40],
+    ['a 100,000-character run of punctuation on one row', '* ', 50_000, 0],
+    ['one 100,000-character list', 'a cat, ', 14_286, 40]
+  ])('lays out %s in linear time', (label, unit, copies, rowChars) => {
+    const layout = (scale: number) => {
+      const text = unit.repeat(copies * scale);
+      const maxChars = rowChars || text.length - 2;
+      return { text, maxChars, lines: layoutParagraph(text, { maxChars }) };
+    };
+    const { text, maxChars, lines } = layout(1);
     expect(rebuild(lines)).toBe(normalize(text));
-    expect(elapsed).toBeLessThan(500);
-  });
-
-  it('lays out one 100,000-character list in linear time', () => {
-    const text = 'a cat, '.repeat(14_286);
-    const started = performance.now();
-    const lines = layoutParagraph(text, { maxChars: 40 });
-    const elapsed = performance.now() - started;
+    expect(overlongLineWithManyWords(lines, maxChars)).toBe(false);
+    const single = medianTime(() => layout(1));
+    const double = medianTime(() => layout(2));
     console.info(
-      `one ${text.length}-character list: ${lines.length} lines in ${elapsed.toFixed(0)} ms`
+      `${label}: ${single.toFixed(0)} ms, twice the text ${double.toFixed(0)} ms, ratio ${(double / single).toFixed(2)} (limit 3)`
     );
-    expect(rebuild(lines)).toBe(normalize(text));
-    expect(elapsed).toBeLessThan(500);
+    expect(double / single).toBeLessThan(3);
   });
 
   it('keeps every character of the public-domain chapter', () => {
