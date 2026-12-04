@@ -1,0 +1,22 @@
+glob_matcher: doublestar
+
+pre-commit:
+  piped: true
+  jobs:
+    - name: oxfmt
+      glob: '**/*.{js,ts,svelte,css,html,json,webmanifest,md,yml,yaml}'
+      run: bunx oxfmt --no-error-on-unmatched-pattern {staged_files}
+      stage_fixed: true
+
+    - name: eslint and shadcn-lint
+      glob: '**/*.{js,ts,svelte}'
+      run: bunx eslint --fix --no-warn-ignored --max-warnings 0 {staged_files}
+      stage_fixed: true
+
+    - name: gitleaks
+      run: |
+        if ! command -v gitleaks >/dev/null 2>&1; then
+          echo 'gitleaks is not installed; skipping the secret scan'
+          exit 0
+        fi
+        gitleaks git --staged --redact --no-banner
