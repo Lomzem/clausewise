@@ -10,7 +10,6 @@
   import type { Doc, Source } from '#lib/document.js';
   import { sourceFromHash } from '#lib/import/handoff.js';
   import { parseLink } from '#lib/import/link.js';
-  import { paragraphsFromText, titleFromParagraph } from '#lib/import/text.js';
 
   type Entry = 'choose' | 'text' | 'link';
   type View =
@@ -18,6 +17,7 @@
     | { readonly kind: 'importing'; readonly title: string }
     | { readonly kind: 'reading'; readonly doc: Doc };
 
+  const UNOPENABLE = "This couldn't be opened.";
   const ACCEPTED_FILES =
     '.pdf,application/pdf,.epub,application/epub+zip,.txt,text/plain';
 
@@ -32,10 +32,8 @@
 
   const pendingTitle = (source: Source) => {
     switch (source.kind) {
-      case 'text': {
-        const [first] = paragraphsFromText(source.text);
-        return first === undefined ? '' : titleFromParagraph(first);
-      }
+      case 'text':
+        return '';
       case 'link':
         return parseLink(source.url)?.hostname ?? source.url;
       case 'file':
@@ -43,11 +41,19 @@
     }
   };
 
+  const importOutcome = async (source: Source) => {
+    try {
+      const { runImport } = await import('#lib/import/index.js');
+      return await runImport(source);
+    } catch {
+      return { ok: false, error: { message: UNOPENABLE } } as const;
+    }
+  };
+
   const open = async (source: Source) => {
     const current = ++attempt;
     view = { kind: 'importing', title: pendingTitle(source) };
-    const { runImport } = await import('#lib/import/index.js');
-    const outcome = await runImport(source);
+    const outcome = await importOutcome(source);
     if (current !== attempt) return;
     view = outcome.ok
       ? { kind: 'reading', doc: outcome.doc }
@@ -97,13 +103,13 @@
   {#if view.kind === 'form'}
     <div class="flex flex-col gap-2">
       <Button
-        variant={entry === 'text' ? 'default' : 'outline'}
+        variant="outline"
         size="lg"
         aria-expanded={entry === 'text'}
         onclick={() => choose('text')}>Paste text</Button
       >
       <Button
-        variant={entry === 'link' ? 'default' : 'outline'}
+        variant="outline"
         size="lg"
         aria-expanded={entry === 'link'}
         onclick={() => choose('link')}>Open link</Button
@@ -168,7 +174,9 @@
     </div>
     {#if view.kind === 'importing'}
       <article aria-busy="true" class="flex flex-col gap-4">
-        <h1 class="text-2xl font-semibold tracking-tight">{view.title}</h1>
+        {#if view.title !== ''}
+          <h1 class="text-2xl font-semibold tracking-tight">{view.title}</h1>
+        {/if}
         <div class="flex flex-col gap-2">
           <div class="grid h-4 w-full"><Skeleton /></div>
           <div class="grid h-4 w-full"><Skeleton /></div>
@@ -178,9 +186,11 @@
       </article>
     {:else}
       <article class="flex flex-col gap-4">
-        <h1 class="text-2xl font-semibold tracking-tight">
-          {view.doc.title}
-        </h1>
+        {#if view.doc.origin.kind !== 'text'}
+          <h1 class="text-2xl font-semibold tracking-tight">
+            {view.doc.title}
+          </h1>
+        {/if}
         {#each view.doc.sections as section, index (index)}
           <section class="flex flex-col gap-3">
             {#if section.title !== undefined}

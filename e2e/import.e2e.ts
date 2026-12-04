@@ -1,11 +1,24 @@
 import { readFileSync } from 'node:fs';
 import { expect, test, type Page } from '@playwright/test';
+import {
+  chapter,
+  CONTAINER,
+  MIMETYPE,
+  packageDocument,
+  zip
+} from '../src/lib/import/test-files.ts';
 
 const FIXTURES = new URL('fixtures/', import.meta.url);
 const fixturePath = (name: string) => new URL(name, FIXTURES).pathname;
 const ARTICLE_URL = 'https://en.wikipedia.org/wiki/Clause';
 const WORKER = 'https://clausewise-fetch.lawjaylee1.workers.dev/';
 const CHOICES = ['Paste text', 'Open link', 'Choose file'];
+const BLANK_PDF = `%PDF-1.4
+1 0 obj <</Type /Catalog /Pages 2 0 R>> endobj
+2 0 obj <</Type /Pages /Kids [3 0 R] /Count 1>> endobj
+3 0 obj <</Type /Page /Parent 2 0 R /MediaBox [0 0 200 200]>> endobj
+trailer <</Root 1 0 R>>
+%%EOF`;
 
 test.use({ serviceWorkers: 'block' });
 
@@ -15,27 +28,17 @@ const visibleLines = async (page: Page) =>
     .map((line) => line.trim())
     .filter((line) => line !== '');
 
-const contentLines = async (page: Page) =>
-  (await page.locator('article :is(h1, h2, p)').allInnerTexts()).map((text) =>
-    text.trim()
+const expectVisibleText = async (page: Page, snapshot: string) =>
+  expect(`${(await visibleLines(page)).join('\n')}\n`).toMatchSnapshot(
+    `${snapshot}.txt`
   );
-
-const expectOnlyChrome = async (page: Page, chrome: readonly string[]) => {
-  const content = new Set(await contentLines(page));
-  const alerts = new Set(await page.getByRole('alert').allInnerTexts());
-  const rest = (await visibleLines(page)).filter(
-    (line) => !content.has(line) && !alerts.has(line)
-  );
-  expect(rest).toEqual(chrome);
-};
 
 const shot = (page: Page, name: string) =>
   page.screenshot({ path: `test-results/screens/${name}.png` });
 
 const article = (page: Page) => page.locator('article:not([aria-busy])');
 
-const serveArticleThroughWorker = async (page: Page, held?: Promise<void>) => {
-  const html = readFileSync(fixturePath('article.html'), 'utf8');
+const routeWorker = async (page: Page, body: string, held?: Promise<void>) => {
   await page.route(`${ARTICLE_URL}*`, (route) => route.abort('failed'));
   await page.route(`${WORKER}**`, async (route) => {
     expect(new URL(route.request().url()).searchParams.get('url')).toBe(
@@ -44,7 +47,7 @@ const serveArticleThroughWorker = async (page: Page, held?: Promise<void>) => {
     await held;
     await route.fulfill({
       status: 200,
-      body: html,
+      body,
       headers: {
         'Content-Type': 'text/html; charset=utf-8',
         'Access-Control-Allow-Origin': '*',
@@ -53,6 +56,20 @@ const serveArticleThroughWorker = async (page: Page, held?: Promise<void>) => {
       }
     });
   });
+};
+
+const serveArticleThroughWorker = (page: Page, held?: Promise<void>) =>
+  routeWorker(page, readFileSync(fixturePath('article.html'), 'utf8'), held);
+
+const readLink = async (page: Page) => {
+  await page.getByRole('button', { name: 'Open link' }).click();
+  await page.getByRole('textbox', { name: 'Link' }).fill(ARTICLE_URL);
+  await page.getByRole('button', { name: 'Read link' }).click();
+};
+
+const expectFormError = async (page: Page, message: string) => {
+  await expect(page.getByRole('alert')).toHaveText(message);
+  expect(await visibleLines(page)).toEqual([...CHOICES, message]);
 };
 
 test('the empty home screen shows only the three import choices', async ({
@@ -68,24 +85,44 @@ test('pasted text becomes paragraphs split on blank lines', async ({
   page
 }) => {
   await page.goto('./');
-  await page.getByRole('button', { name: 'Paste text' }).click();
+  const choice = page.getByRole('button', { name: 'Paste text' });
+  await choice.click();
+  await expect(choice).toHaveAttribute('aria-expanded', 'true');
   const box = page.getByRole('textbox', { name: 'Text' });
   await expect(box).toBeFocused();
   await expect(page.getByRole('button', { name: 'Read text' })).toHaveCount(0);
-  await expectOnlyChrome(page, CHOICES);
+  expect(await visibleLines(page)).toEqual(CHOICES);
 
   await box.fill(
     'The cat sat on the mat\nwhile the dog slept.\n\nThen the rain came.'
   );
-  await expectOnlyChrome(page, [...CHOICES, 'Read text']);
+  expect(await visibleLines(page)).toEqual([...CHOICES, 'Read text']);
+  const filled = await page
+    .getByRole('button')
+    .evaluateAll(async (buttons, submit) => {
+      await Promise.all(
+        document.getAnimations().map((animation) => animation.finished)
+      );
+      const primary = getComputedStyle(
+        document.querySelector(submit)!
+      ).backgroundColor;
+      return buttons
+        .filter(
+          (button) => getComputedStyle(button).backgroundColor === primary
+        )
+        .map((button) => button.textContent?.trim());
+    }, 'button[type="submit"]');
+  expect(filled).toEqual(['Read text']);
   await shot(page, 'paste-form');
   await page.getByRole('button', { name: 'Read text' }).click();
 
-  await expect(article(page).locator('p')).toHaveText([
+  await expect(article(page).locator('p')).toHaveCount(2);
+  expect(await visibleLines(page)).toEqual([
+    'Close',
     'The cat sat on the mat while the dog slept.',
     'Then the rain came.'
   ]);
-  await expectOnlyChrome(page, ['Close']);
+  await expect(page).toHaveTitle('The cat sat on the mat while the dog slept.');
   await shot(page, 'paste');
 });
 
@@ -99,11 +136,12 @@ test('a .txt file opens as plain paragraphs', async ({ page }) => {
   await expect(article(page).getByRole('heading', { level: 1 })).toHaveText(
     'notes'
   );
-  await expect(article(page).locator('p')).toHaveText([
+  expect(await visibleLines(page)).toEqual([
+    'Close',
+    'notes',
     'First line of the note.',
     'Second note.'
   ]);
-  await expectOnlyChrome(page, ['Close']);
   await shot(page, 'txt');
 });
 
@@ -124,17 +162,11 @@ test('a PDF opens with paragraphs rebuilt from its text lines', async ({
   await expect(
     paragraphs.filter({
       hasText:
-        'expected the new charter to provide a permanent guarantee of the political liberties achieved in the Revolution.'
-    })
-  ).toHaveCount(1);
-  await expect(
-    paragraphs.filter({
-      hasText:
         'WE THE PEOPLE of the United States, in Order to form a more perfect Union, establish Justice, insure domestic Tranquility'
     })
   ).toHaveCount(1);
   await expect(paragraphs.filter({ hasText: 'VerDate' })).toHaveCount(0);
-  await expectOnlyChrome(page, ['Close']);
+  await expectVisibleText(page, 'pdf');
   await shot(page, 'pdf');
 });
 
@@ -163,13 +195,7 @@ test('an EPUB opens as one section per chapter in spine order', async ({
     'CHAPTER XI. Who Stole the Tarts?',
     'CHAPTER XII. Alice’s Evidence'
   ]);
-  await expect(
-    article(page).locator('p').filter({
-      hasText:
-        'Alice was beginning to get very tired of sitting by her sister on the bank, and of having nothing to do'
-    })
-  ).toHaveCount(1);
-  await expectOnlyChrome(page, ['Close']);
+  await expectVisibleText(page, 'epub');
   await shot(page, 'epub');
 });
 
@@ -185,38 +211,32 @@ test('a link falls back to the Worker, shows the document at once, then fills it
   await expect(field).toBeFocused();
   await expect(page.getByRole('button', { name: 'Read link' })).toHaveCount(0);
   await field.fill(ARTICLE_URL);
-  await expectOnlyChrome(page, [...CHOICES, 'Read link']);
+  expect(await visibleLines(page)).toEqual([...CHOICES, 'Read link']);
   await page.getByRole('button', { name: 'Read link' }).click();
 
   const pending = page.locator('article[aria-busy="true"]');
   await expect(pending.getByRole('heading', { level: 1 })).toHaveText(
     'en.wikipedia.org'
   );
-  await expectOnlyChrome(page, ['Close']);
+  expect(await visibleLines(page)).toEqual(['Close', 'en.wikipedia.org']);
   await shot(page, 'link-loading');
   release();
 
-  await expect(
-    article(page)
-      .locator('p')
-      .filter({ hasText: 'In language, a clause is a constituent or phrase' })
-  ).toHaveCount(1);
   await expect(article(page).getByRole('heading', { level: 1 })).toHaveText(
     'Clause'
   );
-  await expectOnlyChrome(page, ['Close']);
+  await expectVisibleText(page, 'link');
   await shot(page, 'link');
 });
 
 test('#url= imports the link on load and clears the hash', async ({ page }) => {
   await serveArticleThroughWorker(page);
   await page.goto(`./#url=${encodeURIComponent(ARTICLE_URL)}`);
-  await expect(
-    article(page)
-      .locator('p')
-      .filter({ hasText: 'In language, a clause is a constituent or phrase' })
-  ).toHaveCount(1);
+  await expect(article(page).getByRole('heading', { level: 1 })).toHaveText(
+    'Clause'
+  );
   expect(new URL(page.url()).hash).toBe('');
+  await expectVisibleText(page, 'link');
   await shot(page, 'handoff-url');
 });
 
@@ -226,11 +246,13 @@ test('#text= imports the text on load and clears the hash', async ({
   const text =
     'Shared from a Shortcut, with 100% & more.\n\nA second paragraph.';
   await page.goto(`./#text=${encodeURIComponent(text)}`);
-  await expect(article(page).locator('p')).toHaveText([
+  await expect(article(page).locator('p')).toHaveCount(2);
+  expect(new URL(page.url()).hash).toBe('');
+  expect(await visibleLines(page)).toEqual([
+    'Close',
     'Shared from a Shortcut, with 100% & more.',
     'A second paragraph.'
   ]);
-  expect(new URL(page.url()).hash).toBe('');
   await shot(page, 'handoff-text');
 });
 
@@ -245,11 +267,66 @@ test('a file that is not a PDF, EPUB, or text is rejected even with a .pdf name'
       new URL('../static/icons/favicon.png', import.meta.url)
     )
   });
-  await expect(page.getByRole('alert')).toHaveText(
-    "This file isn't a PDF, EPUB, or text file."
-  );
-  await expectOnlyChrome(page, CHOICES);
+  await expectFormError(page, "This file isn't a PDF, EPUB, or text file.");
   await shot(page, 'rejected-file');
+});
+
+test('a PDF with no text layer shows a short error in the form', async ({
+  page
+}) => {
+  await page.goto('./');
+  await page.getByLabel('Choose file').setInputFiles({
+    name: 'scan.pdf',
+    mimeType: 'application/pdf',
+    buffer: Buffer.from(BLANK_PDF)
+  });
+  await expectFormError(page, 'This PDF has no selectable text.');
+  await shot(page, 'scanned-pdf');
+});
+
+test('a copy-protected EPUB shows a short error in the form', async ({
+  page
+}) => {
+  const epub = zip([
+    MIMETYPE,
+    CONTAINER,
+    {
+      name: 'META-INF/encryption.xml',
+      data: `<?xml version="1.0"?>
+<encryption xmlns="urn:oasis:names:tc:opendocument:xmlns:container" xmlns:enc="http://www.w3.org/2001/04/xmlenc#">
+  <enc:EncryptedData><enc:EncryptionMethod Algorithm="http://www.w3.org/2001/04/xmlenc#aes128-cbc"/>
+    <enc:CipherData><enc:CipherReference URI="OEBPS/one.xhtml"/></enc:CipherData>
+  </enc:EncryptedData>
+</encryption>`
+    },
+    packageDocument('Locked', [{ id: 'one', href: 'one.xhtml' }]),
+    chapter('OEBPS/one.xhtml', 'One', 'The first chapter.')
+  ]);
+  await page.goto('./');
+  await page.getByLabel('Choose file').setInputFiles({
+    name: 'locked.epub',
+    mimeType: 'application/epub+zip',
+    buffer: Buffer.from(epub)
+  });
+  await expectFormError(page, 'This EPUB is copy-protected.');
+  await shot(page, 'protected-epub');
+});
+
+test('a page with no article shows a short error in the form', async ({
+  page
+}) => {
+  await routeWorker(page, '<!doctype html><html><body></body></html>');
+  await page.goto('./');
+  await readLink(page);
+  await expect(page.getByRole('alert')).toHaveText(
+    'This page has no article to read.'
+  );
+  expect(await visibleLines(page)).toEqual([
+    ...CHOICES,
+    'Read link',
+    'This page has no article to read.'
+  ]);
+  await shot(page, 'not-an-article');
 });
 
 test('an unreachable Worker shows a short error in the form', async ({
@@ -258,14 +335,57 @@ test('an unreachable Worker shows a short error in the form', async ({
   await page.route(`${ARTICLE_URL}*`, (route) => route.abort('failed'));
   await page.route(`${WORKER}**`, (route) => route.abort('failed'));
   await page.goto('./');
-  await page.getByRole('button', { name: 'Open link' }).click();
-  await page.getByRole('textbox', { name: 'Link' }).fill(ARTICLE_URL);
-  await page.getByRole('button', { name: 'Read link' }).click();
+  await readLink(page);
   await expect(page.getByRole('alert')).toHaveText(
     "Couldn't reach the article service."
   );
   await expect(page.getByRole('textbox', { name: 'Link' })).toHaveValue(
     ARTICLE_URL
   );
-  await expectOnlyChrome(page, [...CHOICES, 'Read link']);
+  expect(await visibleLines(page)).toEqual([
+    ...CHOICES,
+    'Read link',
+    "Couldn't reach the article service."
+  ]);
+});
+
+test('an importer that fails to load returns to the form with an error', async ({
+  page
+}) => {
+  await page.goto('./');
+  await page.getByRole('button', { name: 'Paste text' }).click();
+  await page.getByRole('textbox', { name: 'Text' }).fill('Some text.');
+  await page.route('**/_app/immutable/**', (route) => route.abort('failed'));
+  await page.getByRole('button', { name: 'Read text' }).click();
+  await expect(page.getByRole('alert')).toHaveText("This couldn't be opened.");
+  expect(await visibleLines(page)).toEqual([
+    ...CHOICES,
+    'Read text',
+    "This couldn't be opened."
+  ]);
+});
+
+test('closing an import before its importer fails to load keeps the form clear', async ({
+  page
+}) => {
+  await page.goto('./');
+  let release = () => {};
+  const held = new Promise<void>((resolve) => (release = resolve));
+  let requested = () => {};
+  const loading = new Promise<void>((resolve) => (requested = resolve));
+  await page.getByRole('button', { name: 'Paste text' }).click();
+  await page.getByRole('textbox', { name: 'Text' }).fill('Some text.');
+  await page.route('**/_app/immutable/**', async (route) => {
+    requested();
+    await held;
+    await route.abort('failed');
+  });
+  await page.getByRole('button', { name: 'Read text' }).click();
+  await loading;
+  await page.getByRole('button', { name: 'Close' }).click();
+  release();
+  await expect(page.getByRole('button', { name: 'Read text' })).toBeVisible();
+  await page.waitForLoadState('networkidle');
+  await expect(page.getByRole('alert')).toHaveCount(0);
+  expect(await visibleLines(page)).toEqual([...CHOICES, 'Read text']);
 });
