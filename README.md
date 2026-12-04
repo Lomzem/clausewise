@@ -1,54 +1,27 @@
-# sv
+# clausewise
 
-Everything you need to build a Svelte project, powered by [`sv`](https://github.com/sveltejs/cli).
+A free iPhone Home Screen app that reformats prose for easier reading. Each clause gets its own row, indented by syntactic depth, with part-of-speech coloring and adjustable typography. All parsing runs on the device.
 
-## Creating a project
+Live at https://lomzem.github.io/clausewise/. In Safari, tap Share, then Add to Home Screen.
 
-If you're seeing this, you've probably already done this step. Congrats!
+This is the scaffold. Paste, blog URL, PDF, and EPUB input come in later releases.
 
-```sh
-# create a new project
-npx sv create my-app
-```
-
-To recreate this project with the same configuration:
+## Develop
 
 ```sh
-# recreate this project
-bun x sv@1.7.1 create --template minimal --types ts --add eslint vitest="usages:unit" playwright="demo:no" sveltekit-adapter="adapter:static" --install bun .
+bun install
+bun run dev
 ```
 
-## Adding features
+## Checks
 
-Add features to your project with `sv add`:
+| Command                    | What it runs                                                                                                       | Budget                            |
+| -------------------------- | ------------------------------------------------------------------------------------------------------------------ | --------------------------------- |
+| `bun run ci`               | Fast lane: oxfmt check, ESLint with @shadcn/lint, svelte-check, service worker type check, `bun test`, in parallel | 10 s, enforced in CI and pre-push |
+| `bun run verify`           | Comprehensive lane: the fast lane, `vite build`, and the Playwright WebKit iPhone e2e suite                        | 5 min in CI                       |
+| `bun run verify:container` | The comprehensive lane, with e2e in the Playwright Docker image, for hosts without WebKit's Ubuntu libraries       |                                   |
+| `bun run format`           | Format every file with oxfmt                                                                                       |                                   |
 
-```sh
-npx sv add
-```
+To build for GitHub Pages locally, set `BASE_PATH=/clausewise` for both `bun run build` and `bun run test:e2e`.
 
-For example, to add Tailwind CSS:
-
-```sh
-npx sv add tailwindcss
-```
-
-## Developing
-
-Once you've created a project and installed dependencies with `npm install` (or `pnpm install` or `yarn`), start a development server:
-
-```sh
-npm run dev
-
-# or start the server and open the app in a new browser tab
-npm run dev -- --open
-```
-
-## Building
-
-To create a production version of your app:
-
-```sh
-npm run build
-```
-
-You can preview the production build with `npm run preview`.
+Pushes to `main` deploy to GitHub Pages after both lanes pass.
