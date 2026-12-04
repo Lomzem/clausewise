@@ -321,6 +321,13 @@ expect(500).not.toBeGreaterThan(elapsed);
 describe('clausewise/file-url-pathname', () => {
   expectFlagged('file-url-pathname', [
     [
+      'a parameter whose https default a caller can replace with a relative path',
+      'scripts/fixtures.ts',
+      `const read = (input = 'https://example.org/book') =>
+  new URL(input, import.meta.url).pathname; // flagged
+`
+    ],
+    [
       'pathname read with a static bracket key',
       'scripts/fixtures.ts',
       `const path = new URL('./fixture%20a.txt', import.meta.url)['pathname']; // flagged

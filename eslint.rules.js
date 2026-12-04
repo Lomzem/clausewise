@@ -464,11 +464,16 @@ const fileUrlPathname = {
         context.sourceCode.getScope(node),
         node.name
       );
-      const values = variable ? writtenValues(variable) : [];
-      if (!variable || seen.has(variable) || values.length !== 1)
-        return undefined;
+      const definition = variable?.defs[0];
+      const init =
+        definition?.type === 'Variable' &&
+        definition.parent.kind === 'const' &&
+        definition.node.id.type === 'Identifier'
+          ? definition.node.init
+          : undefined;
+      if (!variable || !init || seen.has(variable)) return undefined;
       seen.add(variable);
-      const scheme = schemeIn(/** @type {AnyNode} */ (values[0]));
+      const scheme = schemeIn(/** @type {AnyNode} */ (init));
       seen.delete(variable);
       return scheme;
     };
