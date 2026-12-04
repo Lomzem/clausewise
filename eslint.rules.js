@@ -12,7 +12,6 @@ const HEAVY_MODULE =
   /^(eslint|jsdom|pdfjs-dist|@playwright\/test|playwright(-core)?)(\/|$)/;
 const TIME_NAME =
   /^(ms|elapsed|duration|millis|seconds|nanos|time)$|[a-z0-9](Ms|MS|Millis|Seconds|Nanos|Elapsed|Duration|Time)$|_(ms|millis|seconds|elapsed|duration|time)$/;
-const TIMER_FUNCTION = /(^t|[a-z]T)ime$/;
 const CONSTANT_NAME = /^[A-Z][A-Z0-9_]*$/;
 const UPPER_BOUND = /^toBeLessThan(OrEqual)?$/;
 const LOWER_BOUND = /^toBeGreaterThan(OrEqual)?$/;
@@ -38,13 +37,14 @@ const ORDER_PRESERVING = new Set([
   'toSorted'
 ]);
 
-/** @typedef {'time' | 'ratio' | 'fixed' | 'unknown'} Kind */
+/** @typedef {'time' | 'ratio' | 'stamp' | 'fixed' | 'unknown'} Kind */
 /** @typedef {ESTree.Node & { parent?: ESTree.Node }} AnyNode */
 
 /** @param {Kind[]} kinds @returns {Kind} */
 const join = (kinds) => {
   if (kinds.includes('time')) return 'time';
   if (kinds.includes('ratio')) return 'ratio';
+  if (kinds.includes('stamp')) return 'stamp';
   if (kinds.length > 0 && kinds.every((kind) => kind === 'fixed'))
     return 'fixed';
   return 'unknown';
@@ -78,7 +78,7 @@ const isMember = (node, object, property) =>
   node.property.name === property;
 
 /** @param {ESTree.Expression | ESTree.Super} callee */
-const isClock = (callee) =>
+const isStamp = (callee) =>
   isMember(callee, 'performance', 'now') ||
   isMember(callee, 'Date', 'now') ||
   isMember(callee, 'Bun', 'nanoseconds') ||
@@ -238,6 +238,12 @@ const kindOf = (context) => {
   /** @param {string} operator @param {Kind} left @param {Kind} right @returns {Kind} */
   const binary = (operator, left, right) => {
     if (left === 'fixed' && right === 'fixed') return 'fixed';
+    if (left === 'stamp' || right === 'stamp') {
+      if (operator === '-')
+        return left === 'stamp' && right === 'fixed' ? 'stamp' : 'time';
+      if (operator === '+') return 'stamp';
+      return 'unknown';
+    }
     if (operator === '/') {
       if (left === 'time' && right === 'time') return 'ratio';
       if (right === 'fixed' && (left === 'time' || left === 'ratio'))
@@ -284,10 +290,13 @@ const kindOf = (context) => {
   /** @param {ESTree.CallExpression} node @returns {Kind} */
   const call = (node) => {
     const { callee } = node;
-    if (isClock(callee)) return 'time';
     const args = node.arguments.flatMap((arg) =>
       arg.type === 'SpreadElement' ? [] : [/** @type {AnyNode} */ (arg)]
     );
+    if (isStamp(callee))
+      return isMember(callee, 'process', 'hrtime') && args.length > 0
+        ? 'time'
+        : 'stamp';
     if (callee.type === 'Identifier') {
       if (callee.name === 'Number' || callee.name === 'parseFloat')
         return args[0] ? classify(args[0]) : 'unknown';
@@ -302,7 +311,7 @@ const kindOf = (context) => {
         seen.delete(variable);
         return kind;
       }
-      return TIMER_FUNCTION.test(callee.name) ? 'time' : 'unknown';
+      return 'unknown';
     }
     if (callee.type !== 'MemberExpression' || callee.computed) return 'unknown';
     if (callee.property.type !== 'Identifier') return 'unknown';
@@ -335,6 +344,14 @@ const expectCall = (node) => {
 const isAssert = (callee) =>
   (callee.type === 'Identifier' && callee.name === 'assert') ||
   isMember(callee, 'assert', 'ok');
+
+/** @param {string} matcher @param {AnyNode | undefined} expected */
+const assertsBoolean = (matcher, expected) =>
+  matcher === 'toBeTruthy' ||
+  matcher === 'toBeFalsy' ||
+  (/^to(Be|Equal|StrictEqual)$/.test(matcher) &&
+    expected?.type === 'Literal' &&
+    typeof expected.value === 'boolean');
 
 /** @param {string} matcher @param {AnyNode | undefined} expected */
 const assertsFalse = (matcher, expected) =>
@@ -416,7 +433,8 @@ const fixedTimeLimit = {
             : undefined;
         const flagged =
           upper === undefined
-            ? upperBoundComparison(
+            ? assertsBoolean(matcher, bound) &&
+              upperBoundComparison(
                 value,
                 assertsFalse(matcher, bound) === negated
               )
@@ -438,6 +456,22 @@ const fileUrlPathname = {
   },
   create(context) {
     const seen = new Set();
+    /** @param {AnyNode} raw @returns {string | undefined} */
+    const schemeIn = (raw) => {
+      const node = unwrap(raw);
+      if (node.type !== 'Identifier') return schemeOf(node);
+      const variable = findVariable(
+        context.sourceCode.getScope(node),
+        node.name
+      );
+      const values = variable ? writtenValues(variable) : [];
+      if (!variable || seen.has(variable) || values.length !== 1)
+        return undefined;
+      seen.add(variable);
+      const scheme = schemeIn(/** @type {AnyNode} */ (values[0]));
+      seen.delete(variable);
+      return scheme;
+    };
     /** @param {AnyNode | undefined} raw @returns {boolean} */
     const isModuleUrl = (raw) => {
       if (!raw || raw.type === 'SpreadElement') return false;
@@ -451,7 +485,7 @@ const fileUrlPathname = {
         const [input, base] = /** @type {AnyNode[]} */ (node.arguments);
         if (isModuleUrl(input)) return true;
         if (!isModuleUrl(base)) return false;
-        const scheme = input && schemeOf(input);
+        const scheme = input && schemeIn(input);
         return scheme === undefined || scheme === 'file';
       }
       if (node.type !== 'Identifier') return false;
@@ -467,10 +501,15 @@ const fileUrlPathname = {
     };
     return {
       MemberExpression(node) {
+        const key = node.computed
+          ? node.property.type === 'Literal'
+            ? node.property.value
+            : undefined
+          : node.property.type === 'Identifier'
+            ? node.property.name
+            : undefined;
         if (
-          !node.computed &&
-          node.property.type === 'Identifier' &&
-          node.property.name === 'pathname' &&
+          key === 'pathname' &&
           isModuleUrl(/** @type {AnyNode} */ (node.object))
         )
           context.report({ node, messageId: 'fileUrlPathname' });

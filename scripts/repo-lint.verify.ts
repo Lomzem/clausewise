@@ -37,6 +37,15 @@ const expectAllowed = (rule: string, cases: readonly Case[]) =>
 describe('clausewise/fixed-time-limit', () => {
   expectFlagged('fixed-time-limit', [
     [
+      'an elapsed time from a start passed in as a parameter',
+      'src/lib/import/text.test.ts',
+      `const check = (startedAt) => {
+  const elapsed = Date.now() - startedAt;
+  expect(elapsed).toBeLessThan(500); // flagged
+};
+`
+    ],
+    [
       'the 750 ms ceiling at layout.verify.ts:62 in 3ebc92e~1, a time from child processes',
       'src/lib/layout/layout.verify.ts',
       `const median = (runs) => runs.map((run) => run.ms).sort((a, b) => a - b)[1];
@@ -176,6 +185,29 @@ assert(!(elapsed >= 1000)); // flagged
 
   expectAllowed('fixed-time-limit', [
     [
+      'a fixed bound on a value from a function whose name ends in Time',
+      'src/lib/captions.test.ts',
+      `import { parseTime } from './captions';
+expect(parseTime('00:00.250')).toBeLessThan(1000);
+`
+    ],
+    [
+      'a timestamp after setSystemTime, which is not an elapsed time',
+      'src/lib/clock.test.ts',
+      `import { setSystemTime } from 'bun:test';
+setSystemTime(new Date(250));
+expect(Date.now()).toBeLessThan(1000);
+`
+    ],
+    [
+      'a comparison under a matcher that accepts either result',
+      'src/lib/import/text.test.ts',
+      `const started = performance.now();
+const elapsed = performance.now() - started;
+expect(elapsed < 500).toBeBoolean();
+`
+    ],
+    [
       'a count limit in a file that reads a clock',
       'src/lib/layout/layout.verify.ts',
       `const started = performance.now();
@@ -289,6 +321,12 @@ expect(500).not.toBeGreaterThan(elapsed);
 describe('clausewise/file-url-pathname', () => {
   expectFlagged('file-url-pathname', [
     [
+      'pathname read with a static bracket key',
+      'scripts/fixtures.ts',
+      `const path = new URL('./fixture%20a.txt', import.meta.url)['pathname']; // flagged
+`
+    ],
+    [
       'the spawn path at layout.verify.ts:29 in dec53b9',
       'src/lib/layout/layout.verify.ts',
       `const coldRun = (): SpeedRun => {
@@ -366,6 +404,13 @@ url = new URL('https://example.com');
   ]);
 
   expectAllowed('file-url-pathname', [
+    [
+      'a local constant that holds an absolute https URL',
+      'src/lib/import/link.test.ts',
+      `const BOOK_URL = 'https://example.org/book';
+const path = new URL(BOOK_URL, import.meta.url).pathname;
+`
+    ],
     [
       'the pathname of the page URL in app code',
       'src/routes/page.ts',
