@@ -21,6 +21,23 @@ const whenIdle = (callback: () => void) => {
   else requestAnimationFrame(() => setTimeout(callback));
 };
 
+const spawn = () =>
+  new Worker(new URL('./layout.worker.ts', import.meta.url), {
+    type: 'module'
+  });
+
+let spare: Worker | undefined;
+
+export const warmLayout = () => {
+  if (spare !== undefined || typeof Worker !== 'function') return;
+  const worker = spawn();
+  worker.addEventListener('error', () => {
+    if (spare === worker) spare = undefined;
+    worker.terminate();
+  });
+  spare = worker;
+};
+
 export class Layouter {
   readonly #texts: readonly string[];
   readonly #lengths: readonly number[];
@@ -72,9 +89,8 @@ export class Layouter {
   }
 
   #startWorker() {
-    const worker = new Worker(new URL('./layout.worker.ts', import.meta.url), {
-      type: 'module'
-    });
+    const worker = spare ?? spawn();
+    spare = undefined;
     worker.addEventListener('message', (event: MessageEvent<LayoutResponse>) =>
       this.#finish(event.data)
     );

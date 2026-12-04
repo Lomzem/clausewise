@@ -362,7 +362,16 @@ export const restore = (
     return () => restored;
   });
 
+export type Outcome<A> =
+  | { readonly ok: true; readonly value: A }
+  | { readonly ok: false; readonly error: LibraryError };
+
 export const run = <A>(
   effect: Effect.Effect<A, LibraryError>
-): Promise<A | undefined> =>
-  Effect.runPromise(effect.pipe(Effect.orElseSucceed(() => undefined)));
+): Promise<Outcome<A>> =>
+  Effect.runPromise(
+    Effect.match(effect, {
+      onSuccess: (value) => ({ ok: true, value }) as const,
+      onFailure: (error) => ({ ok: false, error }) as const
+    })
+  );

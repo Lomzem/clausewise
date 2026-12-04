@@ -49,6 +49,14 @@
         addEventListener('click', take, true);
         early.stop = () => removeEventListener('click', take, true);
         window.clausewiseEarly = early;
+        try {
+          if (
+            location.hash === '' &&
+            performance.getEntriesByType('navigation')[0]?.type === 'reload' &&
+            localStorage.getItem('clausewise:reading') !== null
+          )
+            document.documentElement.dataset.resuming = '';
+        } catch {}
       })();
     </script>
     %sveltekit.head%
