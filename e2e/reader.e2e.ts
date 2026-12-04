@@ -701,16 +701,15 @@ test('the settings sheet changes type live, keeps the reading place, and remembe
   );
 });
 
-const RUSSIAN =
-  'Когда дождь кончился, дети, которые ждали всё утро, выбежали в сад, потому что наконец выглянуло солнце, и долго играли у старого дерева возле реки.';
-const MIXED = CHAPTER.toString()
-  .split(/\n\s*\n/)
-  .flatMap((paragraph) => [paragraph, RUSSIAN])
-  .join('\n\n');
+const MIXED = Array.from(
+  { length: 55 },
+  (_, index) =>
+    `Holmes said: «Мой дорогой Ватсон, я должен рассказать вам одну удивительную историю. Было уже поздно, когда мы услышали приближающийся экипаж. На улице сверкала молния, а дождь бил по окнам. В коридоре стоял незнакомый человек в тёмном пальто». This was the message that he read before dawn. ${index}.`
+).join('\n\n');
 
 for (const [script, text, held] of [
-  ['Latin', CHAPTER, '**/literata-latin-*.woff2'],
-  ['Cyrillic', MIXED, '**/literata-cyrillic-*.woff2']
+  ['Latin', CHAPTER, '**/literata-latin-wght-*.woff2'],
+  ['Cyrillic', MIXED, '**/literata-cyrillic-wght-*.woff2']
 ] as const) {
   test(`a ${script} font file that finishes loading after the font is chosen keeps the first visible text`, async ({
     page

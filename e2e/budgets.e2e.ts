@@ -236,20 +236,15 @@ const routes: { readonly [T in Task]: Route } = {
       await user.tap(sheet(page).getByRole('button', { name: 'Reset' }));
       await user.tap(sheet(page).getByRole('button', { name: 'Close' }));
       await expect(sheet(page)).toHaveCount(0);
-      await expect(page.locator('[data-reader]')).toHaveAttribute(
-        'data-size',
-        'lg'
-      );
-      const restored = await page.evaluate(() =>
-        localStorage.getItem('clausewise:reader-settings:2')
-      );
-      expect(JSON.parse(restored!)).toEqual({
-        size: 'lg',
-        spacing: 'normal',
-        width: 'medium',
-        font: 'mono',
-        colors: true
-      });
+      const reader = page.locator('[data-reader]');
+      for (const [name, value] of Object.entries({
+        'data-size': 'lg',
+        'data-spacing': 'normal',
+        'data-width': 'medium',
+        'data-font': 'mono',
+        'data-colors': 'on'
+      }))
+        await expect(reader).toHaveAttribute(name, value);
     }
   },
   'resume reading after a quick reload': {

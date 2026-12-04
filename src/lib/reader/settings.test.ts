@@ -67,34 +67,24 @@ const storageWith = (entries: Record<string, string>) => {
   }));
 };
 
-test('settings saved before Geist Mono read in Geist Mono and keep the other choices', () => {
-  storageWith({
-    'clausewise:reader-settings': JSON.stringify({
+test.each([
+  ['Geist, the old default,', 'sans', 'mono'],
+  ['Literata', 'serif', 'serif']
+] as const)(
+  '%s saved before Geist Mono (%s) loads as %s and keeps the other choices',
+  (_, before, after) => {
+    const kept = {
       size: 'xl',
       spacing: 'loose',
       width: 'wide',
-      font: 'sans',
       colors: false
-    })
-  });
-  expect(loadSettings()).toEqual({
-    size: 'xl',
-    spacing: 'loose',
-    width: 'wide',
-    font: 'mono',
-    colors: false
-  });
-});
-
-test('a serif font chosen before Geist Mono stays the serif font', () => {
-  storageWith({
-    'clausewise:reader-settings': JSON.stringify({
-      ...defaultSettings,
-      font: 'serif'
-    })
-  });
-  expect(loadSettings().font).toBe('serif');
-});
+    } as const;
+    storageWith({
+      'clausewise:reader-settings': JSON.stringify({ ...kept, font: before })
+    });
+    expect(loadSettings()).toEqual({ ...kept, font: after });
+  }
+);
 
 test('Geist chosen after the move stays Geist', () => {
   storageWith({

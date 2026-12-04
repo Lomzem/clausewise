@@ -131,9 +131,9 @@
   };
 
   const measureNow = () =>
-    contentBox === null || probe === null
+    column === null || contentBox === null
       ? undefined
-      : `${contentBox.getBoundingClientRect().width} ${probe.getBoundingClientRect().width}`;
+      : `${contentBox.getBoundingClientRect().width} ${column.getBoundingClientRect().height}`;
 
   const capture = (): Place | undefined => {
     const line = readingLine();
@@ -293,17 +293,19 @@
     const observer = new ResizeObserver((entries) => {
       let resized = false;
       for (const { target, contentRect } of entries) {
+        if (target === measured) continue;
         resized ||= widths.get(target) !== contentRect.width;
         widths.set(target, contentRect.width);
       }
-      if (!resized) return;
       keepPlace(() => {});
+      if (!resized) return;
       void fontsLoaded.then(() => {
         if (live) layouter.fit(measure(measured, sample));
       });
     });
     observer.observe(box);
     observer.observe(sample);
+    observer.observe(measured);
     return () => {
       live = false;
       cancelAnimationFrame(remembering);
