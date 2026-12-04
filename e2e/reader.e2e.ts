@@ -1,5 +1,21 @@
 import { readFileSync } from 'node:fs';
 import { expect, test, type Locator, type Page } from '@playwright/test';
+import {
+  article,
+  paragraphs,
+  rows,
+  shot,
+  openText,
+  laidOut,
+  longestRow,
+  firstVisibleCharacter,
+  expectSamePlace,
+  settled,
+  nextFrames,
+  scrollToMiddle,
+  expectVisibleTapTarget,
+  expectTapTargets
+} from './reading.ts';
 
 const CHAPTER = readFileSync(
   new URL(
@@ -47,13 +63,6 @@ const SHEET_TEXT = [
 
 test.use({ serviceWorkers: 'block' });
 
-const article = (page: Page) => page.locator('article:not([aria-busy])');
-const paragraphs = (page: Page) => article(page).locator('p');
-const rows = (page: Page) => article(page).locator('[data-depth]');
-
-const shot = (page: Page, name: string) =>
-  page.screenshot({ path: `test-results/screens/${name}.png` });
-
 const holdLayout = async (page: Page) => {
   let release = () => {};
   const held = new Promise<void>((resolve) => (release = resolve));
@@ -63,21 +72,6 @@ const holdLayout = async (page: Page) => {
   });
   return release;
 };
-
-const openText = async (page: Page, name: string, text: string | Buffer) => {
-  await page.goto('./');
-  await page.getByLabel('Choose file').setInputFiles({
-    name,
-    mimeType: 'text/plain',
-    buffer: Buffer.isBuffer(text) ? text : Buffer.from(text)
-  });
-  await expect(paragraphs(page).first()).toBeVisible();
-};
-
-const laidOut = (page: Page) =>
-  expect(article(page).locator('p:not([data-rows])')).toHaveCount(0, {
-    timeout: 20_000
-  });
 
 const visibleLines = async (locator: Locator) =>
   (await locator.innerText())
@@ -103,73 +97,6 @@ const wrappedRows = (page: Page) =>
         return row.getBoundingClientRect().height > lineHeight * 1.5;
       })
       .map((row) => row.textContent)
-  );
-
-const longestRow = (page: Page) =>
-  rows(page).evaluateAll((elements) =>
-    Math.max(...elements.map((row) => row.textContent?.length ?? 0))
-  );
-
-const firstVisibleCharacter = (page: Page) =>
-  page.evaluate(() => {
-    const line = document
-      .querySelector('header')!
-      .getBoundingClientRect().bottom;
-    const range = document.createRange();
-    let offset = 0;
-    for (const paragraph of document.querySelectorAll('article p')) {
-      const walker = document.createTreeWalker(paragraph, NodeFilter.SHOW_TEXT);
-      for (let node = walker.nextNode(); node; node = walker.nextNode()) {
-        const text = node.textContent ?? '';
-        for (let at = 0; at < text.length; at += 1) {
-          if (/\s/.test(text[at]!)) continue;
-          range.setStart(node, at);
-          range.setEnd(node, at + 1);
-          if (range.getBoundingClientRect().bottom > line) return offset;
-          offset += 1;
-        }
-      }
-    }
-    return offset;
-  });
-
-const expectSamePlace = async (page: Page, before: number, when: string) => {
-  const after = await firstVisibleCharacter(page);
-  const row = await longestRow(page);
-  expect(
-    Math.abs(after - before),
-    `${when}: ${before} -> ${after}`
-  ).toBeLessThanOrEqual(row);
-};
-
-const settled = (page: Page) =>
-  page.evaluate(
-    () =>
-      new Promise<void>((resolve) => {
-        const quiet = 1_000;
-        const observer = new MutationObserver(() => {
-          clearTimeout(timer);
-          timer = setTimeout(done, quiet);
-        });
-        const done = () => {
-          observer.disconnect();
-          resolve();
-        };
-        let timer = setTimeout(done, quiet);
-        observer.observe(document.querySelector('article')!, {
-          subtree: true,
-          childList: true,
-          attributes: true
-        });
-      })
-  );
-
-const nextFrames = (page: Page) =>
-  page.evaluate(
-    () =>
-      new Promise((resolve) =>
-        requestAnimationFrame(() => requestAnimationFrame(resolve))
-      )
   );
 
 const scrollIntoLongParagraph = async (page: Page) => {
@@ -200,9 +127,6 @@ const topParagraph = (page: Page) =>
     );
   });
 
-const scrollToMiddle = (page: Page) =>
-  page.evaluate(() => scrollTo(0, document.body.scrollHeight / 2));
-
 const openSettings = async (page: Page) => {
   await page.getByRole('button', { name: 'Text settings' }).click();
   const sheet = page.getByRole('dialog', { name: 'Text settings' });
@@ -219,22 +143,6 @@ const scrollSheetToBottom = (sheet: Locator) =>
       if (/auto|scroll/.test(getComputedStyle(element).overflowY))
         element.scrollTop = element.scrollHeight;
   });
-
-const visibleBox = (locator: Locator) =>
-  locator.evaluate((element) => {
-    const box = element.getBoundingClientRect();
-    return {
-      name: element.getAttribute('aria-label') ?? element.textContent?.trim(),
-      width: Math.min(box.right, innerWidth) - Math.max(box.left, 0),
-      height: Math.min(box.bottom, innerHeight) - Math.max(box.top, 0)
-    };
-  });
-
-const expectVisibleTapTarget = async (locator: Locator) => {
-  const box = await visibleBox(locator);
-  expect(box.width, `${box.name} visible width`).toBeGreaterThanOrEqual(44);
-  expect(box.height, `${box.name} visible height`).toBeGreaterThanOrEqual(44);
-};
 
 const contrastOver = (
   page: Page,
@@ -270,24 +178,6 @@ const contrastOver = (
       return (light! + 0.05) / (dark! + 0.05);
     });
   }, pairs);
-
-const expectTapTargets = async (locator: Locator) => {
-  const boxes = await locator.evaluateAll((elements) =>
-    elements.map((element) => {
-      const { width, height } = element.getBoundingClientRect();
-      return {
-        name: element.getAttribute('aria-label') ?? element.textContent?.trim(),
-        width,
-        height
-      };
-    })
-  );
-  expect(boxes.length).toBeGreaterThan(0);
-  for (const box of boxes) {
-    expect(box.width, `${box.name} width`).toBeGreaterThanOrEqual(44);
-    expect(box.height, `${box.name} height`).toBeGreaterThanOrEqual(44);
-  }
-};
 
 test('text shows at once and each paragraph becomes indented, colored rows when its layout arrives', async ({
   page

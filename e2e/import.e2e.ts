@@ -7,6 +7,7 @@ import {
   packageDocument,
   zip
 } from '../src/lib/import/test-files.ts';
+import { laidOut } from './reading.ts';
 
 const FIXTURES = new URL('fixtures/', import.meta.url);
 const fixturePath = (name: string) => new URL(name, FIXTURES).pathname;
@@ -29,8 +30,9 @@ const visibleLines = async (page: Page) =>
       .evaluate((body: HTMLElement) =>
         [...body.querySelectorAll<HTMLElement>('p[data-rows]')].reduce(
           (text, paragraph) =>
-            text.replace(paragraph.innerText, () =>
-              paragraph.innerText.replace(/\s*\n\s*/g, ' ')
+            text.replace(
+              paragraph.innerText,
+              () => paragraph.textContent ?? ''
             ),
           body.innerText
         )
@@ -178,6 +180,7 @@ test('a PDF opens with paragraphs rebuilt from its text lines', async ({
     })
   ).toHaveCount(1);
   await expect(paragraphs.filter({ hasText: 'VerDate' })).toHaveCount(0);
+  await laidOut(page);
   await expectVisibleText(page, 'pdf');
   await shot(page, 'pdf');
 });
