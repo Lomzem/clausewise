@@ -49,7 +49,7 @@ export const readShare = (
   { index, offset }: Anchor
 ): number => {
   const lengths = sections.flatMap(({ paragraphs }) =>
-    paragraphs.map((paragraph) => paragraph.length)
+    paragraphs.map((paragraph) => paragraph.replace(/\s/g, '').length)
   );
   const total = lengths.reduce((sum, length) => sum + length, 0);
   if (total === 0) return 0;

@@ -100,4 +100,10 @@ test('the share read counts the characters before the anchor', () => {
   expect(readShare(doc([100], [300]), { index: 1, offset: 150 })).toBe(0.625);
   expect(readShare(doc([100]), { index: 3, offset: 0 })).toBe(1);
   expect(readShare(doc(), { index: 0, offset: 0 })).toBe(0);
+  const spaced = {
+    ...doc(),
+    sections: [{ title: '', paragraphs: ['ab cd  ef\n', 'gh ij'] }]
+  };
+  expect(readShare(spaced, { index: 0, offset: 3 })).toBe(0.3);
+  expect(readShare(spaced, { index: 1, offset: 2 })).toBe(0.8);
 });

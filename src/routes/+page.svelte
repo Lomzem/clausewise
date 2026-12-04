@@ -95,6 +95,7 @@
 
   const refreshList = async () => {
     listed = (await fromLibrary((library) => library.list)) ?? listed;
+    if (listed.length === 0) editing = false;
   };
 
   const keyOf = async (source: Source) => {

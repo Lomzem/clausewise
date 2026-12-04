@@ -361,28 +361,31 @@ test('importing the same EPUB again opens the saved entry at its place', async (
   await expect(library(page)).toHaveCount(1);
 });
 
-const shownProgress = async (page: Page, title: string) => {
+const shownProgress = async (page: Page, title: string, at: RegExp) => {
   const row = saved(page, title);
-  const shown = /(\d+)%/.exec(await row.innerText())?.[1];
-  expect(shown).toBeDefined();
-  await expect(row).toHaveAccessibleDescription(`${shown!}%`);
-  return Number(shown);
+  await expect(row).toContainText(at);
+  const shown = at.exec(await row.innerText())![0];
+  await expect(row).toHaveAccessibleDescription(shown);
 };
 
-test('a saved document shows how far it was read', async ({ page }) => {
-  await openChapterInMiddle(page);
+test('a saved document shows how far it was read, even inside one long paragraph', async ({
+  page
+}) => {
+  await openText(page, 'chapter.txt', CHAPTER.toString().replace(/\s+/g, ' '));
+  await laidOut(page);
+  await settled(page);
+  await scrollToMiddle(page);
+  await nextFrames(page);
   await placeSaved(page);
   await close(page);
-  const middle = await shownProgress(page, 'chapter');
-  expect(middle).toBeGreaterThanOrEqual(25);
-  expect(middle).toBeLessThanOrEqual(75);
+  await shownProgress(page, 'chapter', /(?<!\d)(2[5-9]|[3-6]\d|7[0-5])%/);
 
   await reopenChapter(page);
   await page.evaluate(() => scrollTo(0, document.body.scrollHeight));
   await nextFrames(page);
   await placeSaved(page);
   await close(page);
-  expect(await shownProgress(page, 'chapter')).toBeGreaterThanOrEqual(90);
+  await shownProgress(page, 'chapter', /(?<!\d)(9\d|100)%/);
 });
 
 test('opening the same link again uses the saved copy without a fetch', async ({
@@ -1007,21 +1010,22 @@ test('Done leaves edit mode without removing anything, and the keyboard keeps it
   await expect(page.getByRole('button', { name: 'Paste' })).toBeVisible();
 });
 
-test('a batch remove that fails keeps every document', async ({ page }) => {
+test('a batch remove that fails after its first delete keeps every document', async ({
+  page
+}) => {
   await page.addInitScript(() => {
     const remove = IDBObjectStore.prototype.delete;
-    let deletes = 0;
     IDBObjectStore.prototype.delete = function (query) {
-      deletes += 1;
-      if ('failRemove' in window && deletes > 1)
+      const armed = window as unknown as { failRemove?: number };
+      if (armed.failRemove !== undefined && (armed.failRemove += 1) > 1)
         throw new DOMException('Forced failure.', 'UnknownError');
       return remove.call(this, query);
     };
   });
   await saveNotes(page);
-  await page.evaluate(() => Object.assign(window, { failRemove: true }));
   await page.getByRole('button', { name: 'Edit' }).click();
   await page.getByRole('button', { name: 'Select all' }).click();
+  await page.evaluate(() => Object.assign(window, { failRemove: 0 }));
   await page.getByRole('button', { name: 'Remove 3' }).click();
   await expect(page.getByText("This couldn't be removed.")).toBeVisible();
   await page.reload();
