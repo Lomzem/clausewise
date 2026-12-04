@@ -1,5 +1,6 @@
 <script lang="ts">
   import ChevronRightIcon from '@lucide/svelte/icons/chevron-right';
+  import XIcon from '@lucide/svelte/icons/x';
   import type { Effect } from 'effect';
   import { onMount, tick } from 'svelte';
   import { toast } from 'svelte-sonner';
@@ -12,7 +13,13 @@
   import type { Doc, Source } from '#lib/document.js';
   import { sourceFromHash } from '#lib/import/handoff.js';
   import { parseLink } from '#lib/import/link.js';
-  import { docKey, sourceKey } from '#lib/library/key.js';
+  import { pastedSource } from '#lib/import/paste.js';
+  import {
+    docKey,
+    earlierKeys,
+    sourceKey,
+    type DocKey
+  } from '#lib/library/key.js';
   import type {
     Entry as Listing,
     LibraryError,
@@ -90,6 +97,25 @@
     }
   };
 
+  const openSaved = async (requested: DocKey, source: Source) => {
+    const found = await fromLibrary((library) =>
+      library.open(requested, Date.now())
+    );
+    if (found !== undefined) return found;
+    for (const key of await earlierKeys(source)) {
+      const earlier = await fromLibrary((library) =>
+        library.open(key, Date.now())
+      );
+      if (earlier !== undefined) {
+        await fromLibrary((library) =>
+          library.alias(requested, key, earlier.entry.id)
+        );
+        return earlier;
+      }
+    }
+    return undefined;
+  };
+
   const read = (doc: Doc, saved: Saved | undefined) => {
     view = { kind: 'reading', doc, saved };
   };
@@ -103,16 +129,17 @@
     }
   };
 
-  const open = async (source: Source) => {
+  const open = async (source: Source, cleared: () => void = () => {}) => {
     const current = ++attempt;
     view = { kind: 'importing', title: pendingTitle(source) };
     const requested = await keyOf(source);
     const existing =
-      requested === undefined
-        ? undefined
-        : await fromLibrary((library) => library.open(requested, Date.now()));
+      requested === undefined ? undefined : await openSaved(requested, source);
     if (current !== attempt) return;
-    if (existing !== undefined) return read(existing.doc, existing);
+    if (existing !== undefined) {
+      cleared();
+      return read(existing.doc, existing);
+    }
     const outcome = await importOutcome(source);
     if (current !== attempt) return;
     if (!outcome.ok) {
@@ -130,7 +157,47 @@
               Date.now()
             )
           );
-    if (current === attempt) read(kept?.doc ?? outcome.doc, kept);
+    if (current !== attempt) return;
+    cleared();
+    read(kept?.doc ?? outcome.doc, kept);
+  };
+
+  const clearText = () => {
+    text = '';
+    entry = 'choose';
+  };
+
+  const clearLink = () => {
+    link = '';
+    entry = 'choose';
+  };
+
+  const forgetError = () => {
+    if (view.kind === 'form' && view.error !== undefined)
+      view = { kind: 'form' };
+  };
+
+  const readClipboard = () => {
+    try {
+      return navigator.clipboard?.readText();
+    } catch {
+      return undefined;
+    }
+  };
+
+  const pasteFrom = async (reading: Promise<string> | undefined) => {
+    const current = ++attempt;
+    const pasted = await Promise.resolve(reading).then(
+      (value) => value ?? '',
+      () => ''
+    );
+    if (current !== attempt) return;
+    const source = pastedSource(pasted);
+    if (source !== undefined) return open(source, () => (entry = 'choose'));
+    entry = 'text';
+    view = { kind: 'form' };
+    await tick();
+    textArea?.focus();
   };
 
   const reopen = async ({ key, title, kind }: Listing) => {
@@ -229,6 +296,7 @@
   };
 
   const choose = (next: Entry) => {
+    attempt++;
     entry = entry === next ? 'choose' : next;
     view = { kind: 'form' };
   };
@@ -252,8 +320,16 @@
   });
 
   onMount(() => {
+    const early = window.clausewiseEarly;
+    early?.stop();
+    if (early?.choice === 'link') entry = 'link';
+    if (early?.choice === 'paste') void pasteFrom(early.pasted);
     void refreshList();
-    if (fileInput !== null) openChosenFile(fileInput);
+    if (fileInput !== null) {
+      if (early?.choice === undefined || early.choice === 'file')
+        openChosenFile(fileInput);
+      else fileInput.value = '';
+    }
     openHandoff();
     addEventListener('hashchange', openHandoff);
     return () => removeEventListener('hashchange', openHandoff);
@@ -267,22 +343,6 @@
 {#if view.kind === 'form'}
   <main class="mx-auto flex min-h-svh max-w-prose flex-col gap-4 p-6">
     <div class="flex flex-col gap-2">
-      <Button
-        bind:ref={pasteButton}
-        variant="outline"
-        size="lg"
-        aria-expanded={entry === 'text'}
-        onclick={() => choose('text')}>Paste text</Button
-      >
-      <Button
-        variant="outline"
-        size="lg"
-        aria-expanded={entry === 'link'}
-        onclick={() => choose('link')}>Open link</Button
-      >
-      <Button variant="outline" size="lg" onclick={() => fileInput?.click()}
-        >Choose file</Button
-      >
       <input
         bind:this={fileInput}
         class="hidden"
@@ -291,6 +351,30 @@
         aria-label="Choose file"
         onchange={(event) => openChosenFile(event.currentTarget)}
       />
+      <Button
+        bind:ref={pasteButton}
+        variant="outline"
+        size="lg"
+        data-choice="paste"
+        aria-expanded={entry === 'text'}
+        onclick={() => void pasteFrom(readClipboard())}>Paste</Button
+      >
+      <Button
+        variant="outline"
+        size="lg"
+        data-choice="link"
+        aria-expanded={entry === 'link'}
+        onclick={() => choose('link')}>Open link</Button
+      >
+      <Button
+        variant="outline"
+        size="lg"
+        data-choice="file"
+        onclick={() => {
+          attempt++;
+          fileInput?.click();
+        }}>Choose file</Button
+      >
     </div>
 
     {#if entry === 'text'}
@@ -298,12 +382,33 @@
         class="flex flex-col gap-2"
         onsubmit={(event) => {
           event.preventDefault();
-          void open({ kind: 'text', text });
+          void open({ kind: 'text', text }, clearText);
         }}
       >
-        <Textarea bind:ref={textArea} bind:value={text} aria-label="Text" />
-        {#if text.trim() !== ''}
-          <Button type="submit" size="lg">Read text</Button>
+        <Textarea
+          bind:ref={textArea}
+          bind:value={text}
+          oninput={forgetError}
+          aria-label="Text"
+        />
+        {#if text !== ''}
+          <div class="flex gap-2">
+            <div class="grid flex-1">
+              {#if text.trim() !== ''}
+                <Button type="submit" size="lg">Read text</Button>
+              {/if}
+            </div>
+            <Button
+              variant="ghost"
+              size="icon-lg"
+              aria-label="Clear"
+              onclick={() => {
+                text = '';
+                forgetError();
+                textArea?.focus();
+              }}><XIcon /></Button
+            >
+          </div>
         {/if}
       </form>
     {:else if entry === 'link'}
@@ -311,20 +416,37 @@
         class="flex flex-col gap-2"
         onsubmit={(event) => {
           event.preventDefault();
-          void open({ kind: 'link', url: link });
+          void open({ kind: 'link', url: link }, clearLink);
         }}
       >
-        <Input
-          bind:ref={linkInput}
-          bind:value={link}
-          type="text"
-          inputmode="url"
-          autocapitalize="off"
-          autocomplete="url"
-          spellcheck={false}
-          placeholder="https://"
-          aria-label="Link"
-        />
+        <div class="flex gap-2">
+          <div class="grid flex-1">
+            <Input
+              bind:ref={linkInput}
+              bind:value={link}
+              type="text"
+              inputmode="url"
+              autocapitalize="off"
+              autocomplete="url"
+              spellcheck={false}
+              placeholder="https://"
+              aria-label="Link"
+              oninput={forgetError}
+            />
+          </div>
+          {#if link !== ''}
+            <Button
+              variant="ghost"
+              size="icon-lg"
+              aria-label="Clear"
+              onclick={() => {
+                link = '';
+                forgetError();
+                linkInput?.focus();
+              }}><XIcon /></Button
+            >
+          {/if}
+        </div>
         {#if link.trim() !== ''}
           <Button type="submit" size="lg">Read link</Button>
         {/if}

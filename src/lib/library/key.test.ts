@@ -16,8 +16,10 @@ test('the same file content gets the same key under any name', async () => {
 
 test('pasted text is keyed by its content, apart from files', async () => {
   const text = (value: string) => sourceKey({ kind: 'text', text: value });
-  expect(await text('Call me Ishmael.')).toBe(await text('Call me Ishmael.'));
   expect(await text('Call me Ishmael.')).not.toBe(await text('Call me.'));
+  expect(await text('\n  Call me Ishmael.\n\n')).toBe(
+    await text('Call me Ishmael.')
+  );
   expect(await text('Call me Ishmael.')).not.toBe(
     await file('a.txt', 'Call me Ishmael.')
   );

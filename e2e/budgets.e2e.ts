@@ -13,6 +13,7 @@ import {
 import { User } from './user.ts';
 
 type Route = {
+  readonly clipboard?: 'denied';
   readonly setup?: (page: Page) => Promise<unknown>;
   readonly run: (user: User, prepared: never) => Promise<void>;
 };
@@ -115,7 +116,8 @@ const saveNote = async (page: Page, name: string) => {
 };
 
 const readPasted = async (page: Page, text: string) => {
-  await button(page, 'Paste text').click();
+  await copy(page, '');
+  await button(page, 'Paste').click();
   await textBox(page).fill(text);
   await button(page, 'Read text').click();
   await expect(paragraphs(page).first()).toBeVisible();
@@ -128,9 +130,7 @@ const routes: { readonly [T in Task]: Route } = {
       await copy(page, FIRST);
     },
     run: async (user) => {
-      await user.tap(button(user.page, 'Paste text'));
-      await user.paste(textBox(user.page));
-      await user.tap(button(user.page, 'Read text'));
+      await user.tapAndAnswerPasteCallout(button(user.page, 'Paste'));
       await expect(paragraphs(user.page)).toHaveText([FIRST]);
     }
   },
@@ -141,21 +141,21 @@ const routes: { readonly [T in Task]: Route } = {
       await copy(page, ARTICLE_URL);
     },
     run: async (user) => {
-      await user.tap(button(user.page, 'Open link'));
-      await user.paste(linkBox(user.page));
-      await user.tap(button(user.page, 'Read link'));
+      await user.tapAndAnswerPasteCallout(button(user.page, 'Paste'));
       await expect(
         article(user.page).getByRole('heading', { level: 1 })
       ).toHaveText('Clause');
     }
   },
   'review a long pasted text and read': {
+    clipboard: 'denied',
     setup: async (page) => {
       await page.goto('./');
       await copy(page, LONG);
     },
     run: async (user) => {
-      await user.tap(button(user.page, 'Paste text'));
+      await user.tapAndAnswerPasteCallout(button(user.page, 'Paste'));
+      await expect(textBox(user.page)).toBeFocused();
       await user.paste(textBox(user.page));
       await user.reviewFromStart(textBox(user.page));
       await user.tap(button(user.page, 'Read text'));
@@ -173,8 +173,7 @@ const routes: { readonly [T in Task]: Route } = {
     },
     run: async (user) => {
       await user.tap(button(user.page, 'Close'));
-      await user.pasteOverAll(textBox(user.page));
-      await user.tap(button(user.page, 'Read text'));
+      await user.tapAndAnswerPasteCallout(button(user.page, 'Paste'));
       await expect(paragraphs(user.page)).toHaveText([SECOND]);
     }
   },
@@ -198,8 +197,9 @@ const routes: { readonly [T in Task]: Route } = {
       await linkBox(page).fill(ARTICLE_URL);
     },
     run: async (user) => {
-      await user.eraseAll(linkBox(user.page));
+      await user.tap(button(user.page, 'Clear'));
       await expect(linkBox(user.page)).toHaveValue('');
+      await expect(linkBox(user.page)).toBeFocused();
     }
   },
   'remove every saved document': {
@@ -302,12 +302,6 @@ const routes: { readonly [T in Task]: Route } = {
 };
 
 const overBudget = new Set<Task>([
-  'paste text and read',
-  'paste a link and read',
-  'review a long pasted text and read',
-  'read a second pasted text',
-  'open a saved document after a long paste',
-  'clear a typed link',
   'remove every saved document',
   'resume reading after a quick reload'
 ]);
@@ -317,9 +311,10 @@ for (const [task, budget] of Object.entries(budgets) as [
   (typeof budgets)[Task]
 ][]) {
   test(`${task} stays within its budget`, async ({ page, context }) => {
-    await context.grantPermissions(['clipboard-read']);
-    const user = await User.on(page);
     const route = routes[task];
+    if (route.clipboard !== 'denied')
+      await context.grantPermissions(['clipboard-read']);
+    const user = await User.on(page);
     const prepared = await route.setup?.(page);
     await user.begin();
     await route.run(user, prepared as never);

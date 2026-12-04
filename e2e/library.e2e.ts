@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto';
 import { readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { expect, test, type Locator, type Page } from '@playwright/test';
@@ -33,7 +34,7 @@ const PHRASE_URL = 'https://en.wikipedia.org/wiki/Phrase';
 const TERM_URL = 'https://en.wikipedia.org/wiki/Term';
 const PHRASE = ARTICLE.replaceAll('Clause', 'Phrase');
 const WORKER = 'https://clausewise-fetch.lawjaylee1.workers.dev/';
-const CHOICES = ['Paste text', 'Open link', 'Choose file'];
+const CHOICES = ['Paste', 'Open link', 'Choose file'];
 const LONG_TITLES = [
   'The Adventure of the Speckled Band and Other Stories, Part One',
   'The Adventure of the Speckled Band and Other Stories, Part Two'
@@ -327,7 +328,7 @@ test('a removed document stays removed after a reload', async ({ page }) => {
   await openText(page, 'rain.txt', NOTES.rain);
   await removeOpenDocument(page);
   await page.reload();
-  await expect(page.getByRole('button', { name: 'Paste text' })).toBeVisible();
+  await expect(page.getByRole('button', { name: 'Paste' })).toBeVisible();
   await page.waitForLoadState('networkidle');
   expect(await visibleLines(page)).toEqual(CHOICES);
 });
@@ -560,7 +561,7 @@ test('without IndexedDB the app still imports and reads, and saves nothing', asy
   await expect(paragraphs(page)).toHaveText([NOTES.rain]);
   await expect(page.getByRole('button', { name: 'Remove' })).toHaveCount(0);
   await close(page);
-  await expect(page.getByRole('button', { name: 'Paste text' })).toBeVisible();
+  await expect(page.getByRole('button', { name: 'Paste' })).toBeVisible();
   expect(await visibleLines(page)).toEqual(CHOICES);
 });
 
@@ -665,7 +666,7 @@ test('Remove after another tab removed the document closes the reader without Un
   await removeOpenDocument(other);
 
   await page.getByRole('button', { name: 'Remove' }).click();
-  await expect(page.getByRole('button', { name: 'Paste text' })).toBeVisible();
+  await expect(page.getByRole('button', { name: 'Paste' })).toBeVisible();
   await page.waitForTimeout(500);
   await animationsDone(page);
   expect(await visibleLines(page)).toEqual(CHOICES);
@@ -695,7 +696,7 @@ test('when the Undo toast closes by itself, focus goes to the import controls', 
   const undo = page.getByRole('button', { name: 'Undo' });
   await expect(undo).toBeFocused();
   await expect(undo).toBeHidden({ timeout: 8_000 });
-  await expect(page.getByRole('button', { name: 'Paste text' })).toBeFocused();
+  await expect(page.getByRole('button', { name: 'Paste' })).toBeFocused();
 });
 
 test('Remove in an old reader leaves the copy another tab imported again', async ({
@@ -711,7 +712,7 @@ test('Remove in an old reader leaves the copy another tab imported again', async
   await close(other);
 
   await page.getByRole('button', { name: 'Remove' }).click();
-  await expect(page.getByRole('button', { name: 'Paste text' })).toBeVisible();
+  await expect(page.getByRole('button', { name: 'Paste' })).toBeVisible();
   await page.waitForTimeout(500);
   await expect(page.getByRole('button', { name: 'Undo' })).toHaveCount(0);
   await page.reload();
@@ -781,7 +782,7 @@ test('when the Undo toast closes with focus on the toast itself, focus goes home
   await page.keyboard.press('Shift+Tab');
   await expect(page.locator('[data-sonner-toast]')).toBeFocused();
   await expect(undo).toBeHidden({ timeout: 8_000 });
-  await expect(page.getByRole('button', { name: 'Paste text' })).toBeFocused();
+  await expect(page.getByRole('button', { name: 'Paste' })).toBeFocused();
 });
 
 test('long titles wrap so two documents that differ only at the end look different', async ({
@@ -827,9 +828,7 @@ for (const scheme of ['light', 'dark'] as const) {
   test(`library screens in ${scheme}`, async ({ page }) => {
     await page.emulateMedia({ colorScheme: scheme });
     await page.goto('./');
-    await expect(
-      page.getByRole('button', { name: 'Paste text' })
-    ).toBeVisible();
+    await expect(page.getByRole('button', { name: 'Paste' })).toBeVisible();
     await shot(page, `library-empty-${scheme}`);
 
     await saveNotes(page);
@@ -844,3 +843,64 @@ for (const scheme of ['light', 'dark'] as const) {
     await shot(page, `library-undo-${scheme}`);
   });
 }
+
+const textKey = (text: string) =>
+  `text:${createHash('sha256').update(text).digest('hex')}`;
+
+const moveSaved = (page: Page, from: string, to: string) =>
+  page.evaluate(
+    ({ from, to }) =>
+      new Promise<void>((resolve, reject) => {
+        const request = indexedDB.open('clausewise');
+        request.onsuccess = () => {
+          const database = request.result;
+          const move = database.transaction(
+            ['entries', 'docs', 'places'],
+            'readwrite'
+          );
+          const entries = move.objectStore('entries');
+          const docs = move.objectStore('docs');
+          const entry = entries.get(from);
+          const doc = docs.get(from);
+          doc.onsuccess = () => {
+            entries.put({ ...entry.result, key: to });
+            docs.put(doc.result, to);
+            entries.delete(from);
+            docs.delete(from);
+          };
+          move.oncomplete = () => {
+            database.close();
+            resolve();
+          };
+          move.onerror = () => reject(move.error);
+        };
+        request.onerror = () => reject(request.error);
+      }),
+    { from, to }
+  );
+
+const readPasted = async (page: Page, text: string) => {
+  await page.getByRole('button', { name: 'Paste' }).click();
+  await page.getByRole('textbox', { name: 'Text' }).fill(text);
+  await page.getByRole('button', { name: 'Read text' }).click();
+  await expect(paragraphs(page)).toHaveText([text.trim()]);
+  await close(page);
+};
+
+test('a text saved with its outer whitespace before keys ignored it stays one entry', async ({
+  page
+}) => {
+  const padded = `\n  ${NOTES.rain}\n`;
+  await page.goto('./');
+  await readPasted(page, padded);
+  await moveSaved(page, textKey(NOTES.rain), textKey(padded));
+  await page.reload();
+  await expect(library(page)).toHaveCount(1);
+
+  await readPasted(page, padded);
+  await expect(library(page)).toHaveCount(1);
+  await readPasted(page, NOTES.rain);
+  await page.reload();
+  await expect(library(page).first()).toBeVisible();
+  await expect(library(page)).toHaveCount(1);
+});

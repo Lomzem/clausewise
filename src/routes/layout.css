@@ -161,6 +161,14 @@ button {
   min-inline-size: calc(var(--spacing) * 11);
 }
 
+input[data-slot='input'] {
+  min-block-size: calc(var(--spacing) * 11);
+}
+
+textarea[data-slot='textarea'] {
+  max-block-size: calc(var(--spacing) * 40);
+}
+
 :root [data-sonner-toaster][data-sonner-theme] {
   --normal-bg: var(--color-popover);
   --normal-text: var(--color-popover-foreground);

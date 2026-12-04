@@ -278,6 +278,20 @@ export const keep = (
     return () => kept() ?? fresh;
   }).pipe(Effect.tap(() => persist));
 
+export const alias = (
+  from: DocKey,
+  key: DocKey,
+  id: string
+): Effect.Effect<void, LibraryError> =>
+  transaction('readwrite', (stores) => {
+    const entry = stores.entries.get(key);
+    entry.onsuccess = () => {
+      if (parseEntry(entry.result)?.id === id)
+        putAlias(stores, from, key, true);
+    };
+    return () => undefined;
+  });
+
 export const savePlace = (
   key: DocKey,
   id: string,

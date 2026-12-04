@@ -1,6 +1,6 @@
 import { readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
-import { expect, test, type Page } from '@playwright/test';
+import { expect, test, type BrowserContext, type Page } from '@playwright/test';
 import {
   chapter,
   CONTAINER,
@@ -8,13 +8,13 @@ import {
   packageDocument,
   zip
 } from '../src/lib/import/test-files.ts';
-import { laidOut } from './reading.ts';
+import { expectTapTargets, laidOut } from './reading.ts';
 
 const FIXTURES = new URL('fixtures/', import.meta.url);
 const fixturePath = (name: string) => fileURLToPath(new URL(name, FIXTURES));
 const ARTICLE_URL = 'https://en.wikipedia.org/wiki/Clause';
 const WORKER = 'https://clausewise-fetch.lawjaylee1.workers.dev/';
-const CHOICES = ['Paste text', 'Open link', 'Choose file'];
+const CHOICES = ['Paste', 'Open link', 'Choose file'];
 const BLANK_PDF = `%PDF-1.4
 1 0 obj <</Type /Catalog /Pages 2 0 R>> endobj
 2 0 obj <</Type /Pages /Kids [3 0 R] /Count 1>> endobj
@@ -91,7 +91,7 @@ test('the empty home screen shows only the three import choices', async ({
   page
 }) => {
   await page.goto('./');
-  await expect(page.getByRole('button', { name: 'Paste text' })).toBeVisible();
+  await expect(page.getByRole('button', { name: 'Paste' })).toBeVisible();
   expect(await visibleLines(page)).toEqual(CHOICES);
   await shot(page, 'home');
 });
@@ -100,7 +100,7 @@ test('pasted text becomes paragraphs split on blank lines', async ({
   page
 }) => {
   await page.goto('./');
-  const choice = page.getByRole('button', { name: 'Paste text' });
+  const choice = page.getByRole('button', { name: 'Paste' });
   await choice.click();
   await expect(choice).toHaveAttribute('aria-expanded', 'true');
   const box = page.getByRole('textbox', { name: 'Text' });
@@ -369,7 +369,7 @@ test('an importer that fails to load returns to the form with an error', async (
   page
 }) => {
   await page.goto('./');
-  await page.getByRole('button', { name: 'Paste text' }).click();
+  await page.getByRole('button', { name: 'Paste' }).click();
   await page.getByRole('textbox', { name: 'Text' }).fill('Some text.');
   await page.route('**/_app/immutable/**', (route) => route.abort('failed'));
   await page.getByRole('button', { name: 'Read text' }).click();
@@ -389,9 +389,9 @@ test('closing an import before its importer fails to load keeps the form clear',
   const held = new Promise<void>((resolve) => (release = resolve));
   let requested = () => {};
   const loading = new Promise<void>((resolve) => (requested = resolve));
-  await page.getByRole('button', { name: 'Paste text' }).click();
+  await page.getByRole('button', { name: 'Paste' }).click();
   await page.getByRole('textbox', { name: 'Text' }).fill('Some text.');
-  await page.route('**/_app/immutable/**', async (route) => {
+  await page.route('**/_app/immutable/**/*.js', async (route) => {
     requested();
     await held;
     await route.abort('failed');
@@ -406,28 +406,177 @@ test('closing an import before its importer fails to load keeps the form clear',
   expect(await visibleLines(page)).toEqual([...CHOICES, 'Read text']);
 });
 
-test('a file chosen before the app finishes loading opens once it loads', async ({
+test('a text that opened leaves an empty field for the next one', async ({
   page
 }) => {
+  await page.goto('./');
+  await page.getByRole('button', { name: 'Paste' }).click();
+  const box = page.getByRole('textbox', { name: 'Text' });
+  await box.fill('The first text.');
+  await page.getByRole('button', { name: 'Read text' }).click();
+  await expect(article(page).locator('p')).toHaveText(['The first text.']);
+  await page.getByRole('button', { name: 'Close' }).click();
+  await page.getByRole('button', { name: 'Paste' }).click();
+  await expect(box).toBeFocused();
+  await expect(box).toHaveValue('');
+});
+
+const holdApp = async (page: Page) => {
   let release = () => {};
   const held = new Promise<void>((resolve) => (release = resolve));
   await page.route('**/_app/immutable/**', async (route) => {
-    await held;
+    if (route.request().resourceType() === 'script') await held;
     await route.continue();
   });
+  return release;
+};
+
+const tapBeforeStart = async (page: Page, name: string) => {
+  const box = await page.getByRole('button', { name }).boundingBox();
+  expect(box).not.toBeNull();
+  await page.touchscreen.tap(box!.x + box!.width / 2, box!.y + box!.height / 2);
+};
+
+const seedClipboard = async (context: BrowserContext, text: string) => {
+  await context.grantPermissions(['clipboard-read']);
+  const other = await context.newPage();
+  await other.goto('./');
+  await other.evaluate((copied) => navigator.clipboard.writeText(copied), text);
+  await other.close();
+};
+
+test('a choice tapped before the app starts still opens', async ({ page }) => {
+  const release = await holdApp(page);
   await page.goto('./', { waitUntil: 'commit' });
-  await page.getByLabel('Choose file').setInputFiles({
+  await tapBeforeStart(page, 'Open link');
+  release();
+  await expect(page.getByRole('textbox', { name: 'Link' })).toBeFocused();
+});
+
+test('Paste tapped before the app starts still reads the clipboard', async ({
+  page,
+  context
+}) => {
+  await seedClipboard(context, 'The early bird read the clause.');
+  const release = await holdApp(page);
+  await page.goto('./', { waitUntil: 'commit' });
+  await tapBeforeStart(page, 'Paste');
+  release();
+  await expect(article(page).locator('p')).toHaveText([
+    'The early bird read the clause.'
+  ]);
+});
+
+test('Choose file tapped before the app starts still opens the picker', async ({
+  page
+}) => {
+  const release = await holdApp(page);
+  await page.goto('./', { waitUntil: 'commit' });
+  const chooser = page.waitForEvent('filechooser');
+  await tapBeforeStart(page, 'Choose file');
+  await (
+    await chooser
+  ).setFiles({
     name: 'early.txt',
     mimeType: 'text/plain',
-    buffer: Buffer.from('Chosen before the app loaded.')
+    buffer: Buffer.from('The early file opened.')
   });
   release();
-  await expect(article(page).getByRole('heading', { level: 1 })).toHaveText(
-    'early'
-  );
-  expect(await visibleLines(page)).toEqual([
-    'Close',
-    'early',
-    'Chosen before the app loaded.'
+  await expect(article(page).locator('p')).toHaveText([
+    'The early file opened.'
   ]);
+});
+
+test('Paste with a blank clipboard opens the text field, focused', async ({
+  page,
+  context
+}) => {
+  await seedClipboard(context, '   ');
+  await page.goto('./');
+  await page.getByRole('button', { name: 'Paste' }).click();
+  const box = page.getByRole('textbox', { name: 'Text' });
+  await expect(box).toBeFocused();
+  expect(await visibleLines(page)).toEqual(CHOICES);
+  await shot(page, 'paste-fallback');
+});
+
+test('a link error disappears once the link changes', async ({ page }) => {
+  await page.goto('./');
+  await page.getByRole('button', { name: 'Open link' }).click();
+  const box = page.getByRole('textbox', { name: 'Link' });
+  await box.fill('not a link');
+  await page.getByRole('button', { name: 'Read link' }).click();
+  await expect(page.getByRole('alert')).toHaveText("That isn't a web link.");
+  await box.fill('en.wikipedia.org/wiki/Clause');
+  await expect(page.getByRole('alert')).toHaveCount(0);
+});
+
+test('Clear empties a typed field and keeps it ready for typing, and the link field is a full tap target', async ({
+  page
+}) => {
+  await page.goto('./');
+  await page.getByRole('button', { name: 'Open link' }).click();
+  const link = page.getByRole('textbox', { name: 'Link' });
+  await expectTapTargets(link);
+  await expect(page.getByRole('button', { name: 'Clear' })).toHaveCount(0);
+  await link.fill(ARTICLE_URL);
+  await shot(page, 'link-draft');
+  await page.getByRole('button', { name: 'Clear' }).click();
+  await expect(link).toHaveValue('');
+  await expect(link).toBeFocused();
+  await expect(page.getByRole('button', { name: 'Clear' })).toHaveCount(0);
+
+  await page.getByRole('button', { name: 'Paste' }).click();
+  const text = page.getByRole('textbox', { name: 'Text' });
+  await text.fill('A draft to discard.');
+  await page.getByRole('button', { name: 'Clear' }).click();
+  await expect(text).toHaveValue('');
+  await expect(text).toBeFocused();
+});
+
+test('a Paste still waiting for the clipboard gives way to a later choice', async ({
+  page
+}) => {
+  await page.addInitScript(() => {
+    const reads: { reject: (reason: unknown) => void }[] = [];
+    Object.assign(window, { reads });
+    Object.defineProperty(navigator, 'clipboard', {
+      value: {
+        readText: () =>
+          new Promise<string>((_, reject) => reads.push({ reject }))
+      }
+    });
+  });
+  await page.goto('./');
+  await page.getByRole('button', { name: 'Paste' }).click();
+  await page.getByRole('button', { name: 'Open link' }).click();
+  const link = page.getByRole('textbox', { name: 'Link' });
+  await expect(link).toBeFocused();
+  await page.evaluate(() =>
+    (
+      window as unknown as { reads: { reject: (reason: unknown) => void }[] }
+    ).reads[0]!.reject(new DOMException('Denied.', 'NotAllowedError'))
+  );
+  await expect(link).toBeFocused();
+  await expect(page.getByRole('textbox', { name: 'Text' })).toHaveCount(0);
+});
+
+test('a later early tap wins over a file chosen before the app starts', async ({
+  page
+}) => {
+  const release = await holdApp(page);
+  await page.goto('./', { waitUntil: 'commit' });
+  const chooser = page.waitForEvent('filechooser');
+  await tapBeforeStart(page, 'Choose file');
+  await (
+    await chooser
+  ).setFiles({
+    name: 'early.txt',
+    mimeType: 'text/plain',
+    buffer: Buffer.from('The early file opened.')
+  });
+  await tapBeforeStart(page, 'Open link');
+  release();
+  await expect(page.getByRole('textbox', { name: 'Link' })).toBeFocused();
+  await expect(page.locator('[data-reader]')).toHaveCount(0);
 });
