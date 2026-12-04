@@ -3,9 +3,11 @@ const words = (list: string): ReadonlySet<string> =>
 
 export const abbreviations = words(`
   mr mrs ms dr prof st jr sr rev hon gen col capt lt sgt mt vs etc inc ltd co
-  no nos fig figs vol vols pp cf approx dept est jan feb mar apr jun jul aug
+  fig figs vol vols pp cf approx dept est jan feb mar apr jun jul aug
   sep sept oct nov dec
 `);
+
+export const numberAbbreviations = words(`no nos`);
 
 export const nonTerminalAbbreviations = words(`
   mr. mrs. ms. dr. prof. st. jr. sr. rev. hon. gen. col. capt. lt. sgt. mt.

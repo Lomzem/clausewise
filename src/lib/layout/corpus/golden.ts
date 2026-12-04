@@ -35,6 +35,26 @@ They talked.
 `
   },
   {
+    id: 'no-ends-a-sentence-unless-a-number-follows',
+    tier: 'must',
+    text: 'He said no. Then he left. See No. 5 and nos. 6 and 7.',
+    expected: layout`
+He said no.
+Then he left.
+See No. 5 and nos. 6 and 7.
+`
+  },
+  {
+    id: 'lowercase-word-after-a-plain-period-starts-a-sentence',
+    tier: 'must',
+    text: 'The store closed. eBay is still open. We met at 5 p.m. and talked.',
+    expected: layout`
+The store closed.
+eBay is still open.
+We met at 5 p.m. and talked.
+`
+  },
+  {
     id: 'abbreviation-inside-parentheses',
     tier: 'must',
     text: 'Bring a fruit (e.g. an apple) to class. Then rest.',

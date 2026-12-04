@@ -1,4 +1,4 @@
-import { abbreviations } from './lexicon.ts';
+import { abbreviations, numberAbbreviations } from './lexicon.ts';
 
 export type TokenKind = 'word' | 'number' | 'url' | 'punctuation';
 
@@ -34,8 +34,16 @@ const matchAt = (text: string, at: number): readonly [TokenKind, string] => {
   throw new Error(`no token pattern matches at ${at}`);
 };
 
-const isAbbreviation = (word: string): boolean =>
+const periodThenNumber = /\. ?\p{N}/uy;
+
+const numberFollows = (text: string, at: number): boolean => {
+  periodThenNumber.lastIndex = at;
+  return periodThenNumber.test(text);
+};
+
+const isAbbreviation = (word: string, text: string, end: number): boolean =>
   abbreviations.has(word.toLowerCase()) ||
+  (numberAbbreviations.has(word.toLowerCase()) && numberFollows(text, end)) ||
   (/^\p{Lu}$/u.test(word) && word !== 'I' && word !== 'A');
 
 export const tokenize = (normalized: string): RawToken[] => {
@@ -52,7 +60,7 @@ export const tokenize = (normalized: string): RawToken[] => {
     const text =
       kind === 'word' &&
       normalized[at + matched.length] === '.' &&
-      isAbbreviation(matched)
+      isAbbreviation(matched, normalized, at + matched.length)
         ? `${matched}.`
         : matched;
     const clitic = kind === 'word' ? negativeClitic.exec(text) : null;

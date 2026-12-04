@@ -22,6 +22,11 @@ const startsLikeSentence = (
   return /^[\p{Lu}\p{N}]/u.test(first) || index >= tokens.length;
 };
 
+const ambiguousEnd = (tokens: readonly RawToken[], end: number): boolean =>
+  tokens[end]!.kind === 'word' ||
+  tokens[end]!.text !== '.' ||
+  closingPunctuation.has(tokens[end + 1]?.text ?? '');
+
 export const splitSentences = <T extends RawToken>(
   tokens: readonly T[]
 ): T[][] => {
@@ -41,7 +46,11 @@ export const splitSentences = <T extends RawToken>(
     ) {
       last += 1;
     }
-    if (last + 1 < tokens.length && !startsLikeSentence(tokens, last + 1)) {
+    if (
+      last + 1 < tokens.length &&
+      ambiguousEnd(tokens, index) &&
+      !startsLikeSentence(tokens, last + 1)
+    ) {
       index = last;
       continue;
     }

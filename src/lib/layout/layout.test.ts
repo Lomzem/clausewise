@@ -9,7 +9,7 @@ import {
   paragraphArbitrary,
   rebuild
 } from './fuzz.ts';
-import { layoutParagraph, layoutParagraphs } from './index.ts';
+import { layoutParagraph, layoutParagraphs, lineText } from './index.ts';
 
 describe('layoutParagraph is lossless', () => {
   for (const entry of golden) {
@@ -34,6 +34,20 @@ describe('layoutParagraph is lossless', () => {
       }),
       { seed: fuzzSeed, numRuns: 300 }
     );
+  });
+
+  it('flags the first line of each sentence and no other line', () => {
+    const lines = layoutParagraph(
+      'He said no. The man who called went home. It rained.',
+      { maxChars: 1000 }
+    );
+    expect(lines.map((line) => [lineText(line), line.startsSentence])).toEqual([
+      ['He said no.', true],
+      ['The man', true],
+      ['who called', false],
+      ['went home.', false],
+      ['It rained.', true]
+    ]);
   });
 
   it('lays out a batch of paragraphs as it lays out each one alone', () => {
