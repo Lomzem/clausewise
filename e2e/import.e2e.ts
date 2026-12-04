@@ -1,4 +1,5 @@
 import { readFileSync } from 'node:fs';
+import { fileURLToPath } from 'node:url';
 import { expect, test, type Page } from '@playwright/test';
 import {
   chapter,
@@ -10,7 +11,7 @@ import {
 import { laidOut } from './reading.ts';
 
 const FIXTURES = new URL('fixtures/', import.meta.url);
-const fixturePath = (name: string) => new URL(name, FIXTURES).pathname;
+const fixturePath = (name: string) => fileURLToPath(new URL(name, FIXTURES));
 const ARTICLE_URL = 'https://en.wikipedia.org/wiki/Clause';
 const WORKER = 'https://clausewise-fetch.lawjaylee1.workers.dev/';
 const CHOICES = ['Paste text', 'Open link', 'Choose file'];
