@@ -32,6 +32,11 @@ export const sourceKey = async (
   }
 };
 
+export const earlierKeys = async (source: Source): Promise<DocKey[]> =>
+  source.kind === 'text' && source.text.trim() !== source.text
+    ? [`text:${await sha256(new TextEncoder().encode(source.text))}` as DocKey]
+    : [];
+
 export const docKey = (doc: Doc, requested: DocKey): DocKey => {
   if (doc.origin.kind !== 'link') return requested;
   const url = URL.parse(doc.origin.url);

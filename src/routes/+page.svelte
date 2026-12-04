@@ -14,7 +14,12 @@
   import { sourceFromHash } from '#lib/import/handoff.js';
   import { parseLink } from '#lib/import/link.js';
   import { pastedSource } from '#lib/import/paste.js';
-  import { docKey, sourceKey } from '#lib/library/key.js';
+  import {
+    docKey,
+    earlierKeys,
+    sourceKey,
+    type DocKey
+  } from '#lib/library/key.js';
   import type {
     Entry as Listing,
     LibraryError,
@@ -92,6 +97,16 @@
     }
   };
 
+  const openSaved = async (keys: readonly DocKey[]) => {
+    for (const key of keys) {
+      const found = await fromLibrary((library) =>
+        library.open(key, Date.now())
+      );
+      if (found !== undefined) return found;
+    }
+    return undefined;
+  };
+
   const read = (doc: Doc, saved: Saved | undefined) => {
     view = { kind: 'reading', doc, saved };
   };
@@ -112,7 +127,7 @@
     const existing =
       requested === undefined
         ? undefined
-        : await fromLibrary((library) => library.open(requested, Date.now()));
+        : await openSaved([requested, ...(await earlierKeys(source))]);
     if (current !== attempt) return;
     if (existing !== undefined) {
       cleared();
@@ -164,10 +179,12 @@
   };
 
   const pasteFrom = async (reading: Promise<string> | undefined) => {
+    const current = ++attempt;
     const pasted = await Promise.resolve(reading).then(
       (value) => value ?? '',
       () => ''
     );
+    if (current !== attempt) return;
     const source = pastedSource(pasted);
     if (source !== undefined) return open(source, () => (entry = 'choose'));
     entry = 'text';
@@ -272,6 +289,7 @@
   };
 
   const choose = (next: Entry) => {
+    attempt++;
     entry = entry === next ? 'choose' : next;
     view = { kind: 'form' };
   };
@@ -314,6 +332,14 @@
 {#if view.kind === 'form'}
   <main class="mx-auto flex min-h-svh max-w-prose flex-col gap-4 p-6">
     <div class="flex flex-col gap-2">
+      <input
+        bind:this={fileInput}
+        class="hidden"
+        type="file"
+        accept={ACCEPTED_FILES}
+        aria-label="Choose file"
+        onchange={(event) => openChosenFile(event.currentTarget)}
+      />
       <Button
         bind:ref={pasteButton}
         variant="outline"
@@ -333,16 +359,11 @@
         variant="outline"
         size="lg"
         data-choice="file"
-        onclick={() => fileInput?.click()}>Choose file</Button
+        onclick={() => {
+          attempt++;
+          fileInput?.click();
+        }}>Choose file</Button
       >
-      <input
-        bind:this={fileInput}
-        class="hidden"
-        type="file"
-        accept={ACCEPTED_FILES}
-        aria-label="Choose file"
-        onchange={(event) => openChosenFile(event.currentTarget)}
-      />
     </div>
 
     {#if entry === 'text'}

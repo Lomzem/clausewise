@@ -116,6 +116,15 @@ export class User {
 
   async reviewFromStart(field: Locator) {
     await field.press('ControlOrMeta+Home');
+    await expect
+      .poll(() =>
+        field.evaluate(
+          (box: HTMLTextAreaElement) =>
+            box.selectionStart === 0 &&
+            box.scrollTop < Number.parseFloat(getComputedStyle(box).lineHeight)
+        )
+      )
+      .toBe(true);
   }
 
   async chooseFile(

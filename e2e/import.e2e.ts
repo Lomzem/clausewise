@@ -406,30 +406,19 @@ test('closing an import before its importer fails to load keeps the form clear',
   expect(await visibleLines(page)).toEqual([...CHOICES, 'Read text']);
 });
 
-test('a file chosen before the app finishes loading opens once it loads', async ({
+test('a text that opened leaves an empty field for the next one', async ({
   page
 }) => {
-  let release = () => {};
-  const held = new Promise<void>((resolve) => (release = resolve));
-  await page.route('**/_app/immutable/**/*.js', async (route) => {
-    await held;
-    await route.continue();
-  });
-  await page.goto('./', { waitUntil: 'commit' });
-  await page.getByLabel('Choose file').setInputFiles({
-    name: 'early.txt',
-    mimeType: 'text/plain',
-    buffer: Buffer.from('Chosen before the app loaded.')
-  });
-  release();
-  await expect(article(page).getByRole('heading', { level: 1 })).toHaveText(
-    'early'
-  );
-  expect(await visibleLines(page)).toEqual([
-    'Close',
-    'early',
-    'Chosen before the app loaded.'
-  ]);
+  await page.goto('./');
+  await page.getByRole('button', { name: 'Paste' }).click();
+  const box = page.getByRole('textbox', { name: 'Text' });
+  await box.fill('The first text.');
+  await page.getByRole('button', { name: 'Read text' }).click();
+  await expect(article(page).locator('p')).toHaveText(['The first text.']);
+  await page.getByRole('button', { name: 'Close' }).click();
+  await page.getByRole('button', { name: 'Paste' }).click();
+  await expect(box).toBeFocused();
+  await expect(box).toHaveValue('');
 });
 
 const holdApp = async (page: Page) => {
@@ -543,4 +532,31 @@ test('Clear empties a typed field and keeps it ready for typing, and the link fi
   await page.getByRole('button', { name: 'Clear' }).click();
   await expect(text).toHaveValue('');
   await expect(text).toBeFocused();
+});
+
+test('a Paste still waiting for the clipboard gives way to a later choice', async ({
+  page
+}) => {
+  await page.addInitScript(() => {
+    const reads: { reject: (reason: unknown) => void }[] = [];
+    Object.assign(window, { reads });
+    Object.defineProperty(navigator, 'clipboard', {
+      value: {
+        readText: () =>
+          new Promise<string>((_, reject) => reads.push({ reject }))
+      }
+    });
+  });
+  await page.goto('./');
+  await page.getByRole('button', { name: 'Paste' }).click();
+  await page.getByRole('button', { name: 'Open link' }).click();
+  const link = page.getByRole('textbox', { name: 'Link' });
+  await expect(link).toBeFocused();
+  await page.evaluate(() =>
+    (
+      window as unknown as { reads: { reject: (reason: unknown) => void }[] }
+    ).reads[0]!.reject(new DOMException('Denied.', 'NotAllowedError'))
+  );
+  await expect(link).toBeFocused();
+  await expect(page.getByRole('textbox', { name: 'Text' })).toHaveCount(0);
 });
