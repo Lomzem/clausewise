@@ -4,10 +4,10 @@ import svelte from 'eslint-plugin-svelte';
 import { defineConfig, includeIgnoreFile } from 'eslint/config';
 import globals from 'globals';
 import ts from 'typescript-eslint';
-import ui from './eslint.ui.config.js';
-
-const OFF_MAIN_THREAD =
-  'Tag and lay out text only in a Web Worker (*.worker.ts). Main-thread code imports only types and helpers from #lib/layout/lines.js.';
+import ui, {
+  OFF_MAIN_THREAD,
+  offMainThreadImport
+} from './eslint.ui.config.js';
 
 export default defineConfig(
   includeIgnoreFile(path.resolve(import.meta.dirname, '.gitignore')),
@@ -33,6 +33,7 @@ export default defineConfig(
     files: ['src/**/*.ts', 'src/**/*.svelte'],
     ignores: ['src/lib/layout/**', 'src/**/*.worker.ts'],
     rules: {
+      'no-restricted-syntax': ['error', offMainThreadImport],
       '@typescript-eslint/no-restricted-imports': [
         'error',
         {

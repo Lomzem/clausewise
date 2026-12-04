@@ -6,6 +6,12 @@ const PILL_SHAPE = String.raw`(?=.*\brounded-full\b)${PADDING}|(?=.*\brounded\b(
 const PILL = `/${PILL_SHAPE}/`;
 const PILL_CLASS = `/${PILL_SHAPE}|\\b(badge|pill|chip)s?\\b/`;
 const ROUND_CLASS = String.raw`> SvelteStartTag > SvelteAttribute[key.name="class"] > SvelteLiteral[value=/\brounded-full\b/]`;
+export const OFF_MAIN_THREAD =
+  'Tag and lay out text only in a Web Worker (*.worker.ts). Main-thread code imports only types and helpers from #lib/layout/lines.js.';
+export const offMainThreadImport = {
+  selector: String.raw`ImportExpression[source.value=/^compromise($|\x2F)|layout\x2F(?!lines)/]`,
+  message: OFF_MAIN_THREAD
+};
 const NO_PILLS =
   'No badges or pills. Show the value as plain text where it belongs, or use a Button or Toggle for an action.';
 
@@ -33,6 +39,7 @@ export default defineConfig({
     ],
     'no-restricted-syntax': [
       'error',
+      offMainThreadImport,
       {
         selector: `SvelteAttribute[key.name="class"] > SvelteLiteral[value=${PILL_CLASS}]`,
         message: NO_PILLS

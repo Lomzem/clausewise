@@ -595,6 +595,34 @@ test('a paragraph whose layout fails at a new width falls back to plain text', a
   expect(await paragraphs(page).allInnerTexts()).toEqual(SHORT.split('\n\n'));
 });
 
+test('a layout Worker that crashes at a new width falls back to plain text', async ({
+  page
+}) => {
+  await page.route('**/workers/layout.worker-*', async (route) => {
+    const response = await route.fetch();
+    const crashAfterFirstWidth = `{
+      const listen = self.addEventListener.bind(self);
+      let firstWidth;
+      self.addEventListener = (type, handler, options) =>
+        listen(type, type !== 'message' ? handler : (event) => {
+          firstWidth ??= event.data.options.maxChars;
+          if (event.data.options.maxChars === firstWidth) handler(event);
+          else throw new Error('layout crashed');
+        }, options);
+    }\n`;
+    await route.fulfill({
+      response,
+      body: crashAfterFirstWidth + (await response.text())
+    });
+  });
+  await openText(page, 'rain.txt', SHORT);
+  await laidOut(page);
+  const { width, height } = page.viewportSize()!;
+  await page.setViewportSize({ width: height, height: width });
+  await expect(rows(page)).toHaveCount(0);
+  expect(await paragraphs(page).allInnerTexts()).toEqual(SHORT.split('\n\n'));
+});
+
 test('a text handed off into an open reader lays out and takes settings', async ({
   page
 }) => {

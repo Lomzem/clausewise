@@ -78,7 +78,10 @@ export class Layouter {
     worker.addEventListener('message', (event: MessageEvent<LayoutResponse>) =>
       this.#finish(event.data)
     );
-    worker.addEventListener('error', () => this.stop());
+    worker.addEventListener('error', () => {
+      this.stop();
+      this.#show(new Map(this.#texts.map((_, index) => [index, null])));
+    });
     return worker;
   }
 

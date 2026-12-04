@@ -21,6 +21,8 @@ describe('textRuns', () => {
     'an emoji across the limit': `${'x'.repeat(1023)}😀${'y'.repeat(40)}`,
     'a joined emoji across the limit': `${'x'.repeat(1020)}${family}${'y'.repeat(40)}`,
     'combining marks across the limit': `${'x'.repeat(1023)}ẹ́${'y'.repeat(40)}`,
+    'a space and its combining mark across the limit': `${'x'.repeat(1023)} \u0301${'y'.repeat(40)}`,
+    'one grapheme longer than two runs': `abe${'\u0301'.repeat(3000)}cd`,
     words: 'word '.repeat(700),
     'short text': 'One clause.'
   };
@@ -32,7 +34,10 @@ describe('textRuns', () => {
       const allowed = boundaries(text);
       for (const start of runStarts(runs))
         expect(allowed.has(start)).toBe(true);
-      for (const run of runs) expect(run.length).toBeLessThanOrEqual(1024);
+      for (const run of runs) {
+        const single = [...graphemes.segment(run)].length === 1;
+        if (!single) expect(run.length).toBeLessThanOrEqual(1024);
+      }
     });
   }
 
