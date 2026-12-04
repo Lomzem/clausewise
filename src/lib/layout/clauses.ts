@@ -429,8 +429,19 @@ export const analyzeSentence = (tokens: Tokens): SentenceAnalysis => {
   const hasVerb = (from: number, to: number): boolean =>
     tokens.slice(from, to).some((token) => token.role === 'verb');
 
+  const phraseStart = (to: number): number => {
+    let at = to;
+    while (at > 0 && tokens[at - 1]!.kind !== 'punctuation') at -= 1;
+    return at;
+  };
+
   const nextListComma = (comma: number): number | boolean => {
     const start = comma + 1;
+    if (
+      listJoiners.has(tokens[start]?.lower ?? '') &&
+      hasVerb(phraseStart(comma), comma)
+    )
+      return false;
     if (!listItemStarts.has(tokens[start]?.role ?? 'punctuation')) return false;
     const end = phraseEnd(start);
     if (hasVerb(start, end)) return false;

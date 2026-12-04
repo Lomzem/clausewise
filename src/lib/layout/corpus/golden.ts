@@ -448,6 +448,16 @@ moved.
 `
   },
   {
+    id: 'and-after-a-clause-is-not-a-list-joiner',
+    tier: 'must',
+    text: 'She waited until the door opened, and a tall man, pale and thin, walked in.',
+    expected: layout`
+She waited
+  until the door opened,
+and a tall man, pale and thin, walked in.
+`
+  },
+  {
     id: 'relative-clause-after-one',
     tier: 'must',
     text: 'The old one, which had failed, was replaced. We kept the new one, which works.',
