@@ -2,7 +2,7 @@ import type { LayoutOptions, Line } from '#lib/layout/lines.js';
 import type { LayoutRequest, LayoutResponse } from './protocol';
 import { nextBatch, type Viewport } from './schedule';
 
-export type Rows = ReadonlyMap<number, readonly Line[]>;
+export type Rows = ReadonlyMap<number, readonly Line[] | null>;
 
 type Job = {
   readonly key: string;
@@ -133,12 +133,11 @@ export class Layouter {
 
   #apply(indices: readonly number[]) {
     const entries = this.#cache.get(this.#key);
-    const rows = new Map<number, readonly Line[]>();
+    const rows = new Map<number, readonly Line[] | null>();
     for (const index of indices) {
       this.#shown.add(index);
-      const lines = entries?.get(index);
-      if (lines) rows.set(index, lines);
+      rows.set(index, entries?.get(index) ?? null);
     }
-    if (rows.size > 0) this.#show(rows);
+    this.#show(rows);
   }
 }

@@ -55,23 +55,98 @@
     };
   };
 
+  type Place = {
+    readonly index: number;
+    readonly offset: number;
+    readonly top: number;
+    readonly width: number;
+  };
+
+  const characters = (paragraph: HTMLElement) => {
+    const found: (readonly [Node, number])[] = [];
+    const walker = document.createTreeWalker(paragraph, NodeFilter.SHOW_TEXT);
+    for (
+      let node = walker.nextNode();
+      node !== null;
+      node = walker.nextNode()
+    ) {
+      const text = node.textContent ?? '';
+      for (let at = 0; at < text.length; at += 1)
+        if (text[at]!.trim() !== '') found.push([node, at]);
+    }
+    return found;
+  };
+
+  const characterBox = (
+    paragraph: HTMLElement,
+    all: readonly (readonly [Node, number])[],
+    offset: number
+  ) => {
+    const character = all[Math.min(offset, all.length - 1)];
+    if (character === undefined) return paragraph.getBoundingClientRect();
+    const range = document.createRange();
+    range.setStart(character[0], character[1]);
+    range.setEnd(character[0], character[1] + 1);
+    return range.getBoundingClientRect();
+  };
+
+  const capture = (): Place | undefined => {
+    const line = readingLine();
+    const index = firstEndingBelow(line);
+    const paragraph = paragraphs[index];
+    if (paragraph === undefined || column === null) return undefined;
+    const all = characters(paragraph);
+    let low = 0;
+    let high = Math.max(0, all.length - 1);
+    while (low < high) {
+      const middle = (low + high) >> 1;
+      if (characterBox(paragraph, all, middle).bottom > line) high = middle;
+      else low = middle + 1;
+    }
+    return {
+      index,
+      offset: low,
+      top: characterBox(paragraph, all, low).top,
+      width: column.clientWidth
+    };
+  };
+
+  let place: Place | undefined;
   let unscrolled = 0;
 
-  const keepTopParagraph = (change: () => void) => {
-    const anchor = paragraphs[firstEndingBelow(readingLine())];
-    const before = anchor?.getBoundingClientRect().top;
-    change();
-    flushSync();
-    if (anchor === undefined || before === undefined) return;
-    const shift = anchor.getBoundingClientRect().top - before + unscrolled;
+  const restore = ({ index, offset, top }: Place) => {
+    const paragraph = paragraphs[index];
+    if (paragraph === undefined) return;
+    const shift =
+      characterBox(paragraph, characters(paragraph), offset).top -
+      top +
+      unscrolled;
     const from = scrollY;
     scrollBy(0, shift);
     const rest = shift - (scrollY - from);
     unscrolled = Math.abs(rest) < 1 ? rest : 0;
   };
 
+  const placeBeforeReflow = () =>
+    place !== undefined && place.width !== column?.clientWidth
+      ? place
+      : capture();
+
+  const keepPlace = (change: () => void) => {
+    const before = placeBeforeReflow();
+    change();
+    flushSync();
+    if (before !== undefined) restore(before);
+    place = capture();
+  };
+
+  const rememberPlace = () => {
+    if (place === undefined || place.width === column?.clientWidth)
+      place = capture();
+  };
+
   const changeSettings = (next: Settings) => {
-    keepTopParagraph(() => (settings = next));
+    keepPlace(() => (settings = next));
     saveSettings(next);
   };
 
@@ -96,13 +171,23 @@
     const texts = doc.sections.flatMap((section) => section.paragraphs);
     untrack(() => rows.clear());
     const layouter = new Layouter(texts, viewport, (laidOut) =>
-      keepTopParagraph(() => {
-        for (const [index, lines] of laidOut) rows.set(index, lines);
+      keepPlace(() => {
+        for (const [index, lines] of laidOut)
+          if (lines === null) rows.delete(index);
+          else rows.set(index, lines);
       })
     );
-    const observer = new ResizeObserver(() =>
-      layouter.fit(measure(measured, sample))
-    );
+    const widths = new WeakMap<Element, number>();
+    const observer = new ResizeObserver((entries) => {
+      let resized = false;
+      for (const { target, contentRect } of entries) {
+        resized ||= widths.get(target) !== contentRect.width;
+        widths.set(target, contentRect.width);
+      }
+      if (!resized) return;
+      keepPlace(() => {});
+      layouter.fit(measure(measured, sample));
+    });
     let live = true;
     void document.fonts.ready.then(() => {
       if (!live) return;
@@ -116,6 +201,8 @@
     };
   });
 </script>
+
+<svelte:window onscroll={rememberPlace} />
 
 <div
   data-reader

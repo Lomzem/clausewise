@@ -101,22 +101,95 @@ const longestRow = (page: Page) =>
     Math.max(...elements.map((row) => row.textContent?.length ?? 0))
   );
 
+const firstVisibleCharacter = (page: Page) =>
+  page.evaluate(() => {
+    const line = document
+      .querySelector('header')!
+      .getBoundingClientRect().bottom;
+    const range = document.createRange();
+    let offset = 0;
+    for (const paragraph of document.querySelectorAll('article p')) {
+      const walker = document.createTreeWalker(paragraph, NodeFilter.SHOW_TEXT);
+      for (let node = walker.nextNode(); node; node = walker.nextNode()) {
+        const text = node.textContent ?? '';
+        for (let at = 0; at < text.length; at += 1) {
+          if (/\s/.test(text[at]!)) continue;
+          range.setStart(node, at);
+          range.setEnd(node, at + 1);
+          if (range.getBoundingClientRect().bottom > line) return offset;
+          offset += 1;
+        }
+      }
+    }
+    return offset;
+  });
+
+const expectSamePlace = async (page: Page, before: number, when: string) => {
+  const after = await firstVisibleCharacter(page);
+  const row = await longestRow(page);
+  expect(
+    Math.abs(after - before),
+    `${when}: ${before} -> ${after}`
+  ).toBeLessThanOrEqual(row);
+};
+
+const settled = (page: Page) =>
+  page.evaluate(
+    () =>
+      new Promise<void>((resolve) => {
+        const quiet = 1_000;
+        const observer = new MutationObserver(() => {
+          clearTimeout(timer);
+          timer = setTimeout(done, quiet);
+        });
+        const done = () => {
+          observer.disconnect();
+          resolve();
+        };
+        let timer = setTimeout(done, quiet);
+        observer.observe(document.querySelector('article')!, {
+          subtree: true,
+          childList: true,
+          attributes: true
+        });
+      })
+  );
+
+const nextFrames = (page: Page) =>
+  page.evaluate(
+    () =>
+      new Promise((resolve) =>
+        requestAnimationFrame(() => requestAnimationFrame(resolve))
+      )
+  );
+
+const scrollIntoLongParagraph = async (page: Page) => {
+  await page.evaluate(() => {
+    const all = [...document.querySelectorAll('article p')];
+    const later = all.slice(Math.floor(all.length / 2));
+    const longest = later.reduce((best, paragraph) =>
+      (paragraph.textContent?.length ?? 0) > (best.textContent?.length ?? 0)
+        ? paragraph
+        : best
+    );
+    const box = longest.getBoundingClientRect();
+    const line = document
+      .querySelector('header')!
+      .getBoundingClientRect().bottom;
+    scrollBy(0, box.top + box.height / 2 - line);
+  });
+  await nextFrames(page);
+};
+
 const topParagraph = (page: Page) =>
   page.evaluate(() => {
     const line = document
       .querySelector('header')!
       .getBoundingClientRect().bottom;
-    const all = [...document.querySelectorAll('article p')];
-    const index = all.findIndex(
+    return [...document.querySelectorAll('article p')].findIndex(
       (paragraph) => paragraph.getBoundingClientRect().bottom > line
     );
-    return { index, top: all[index]!.getBoundingClientRect().top };
   });
-
-const topOf = (page: Page, index: number) =>
-  paragraphs(page)
-    .nth(index)
-    .evaluate((paragraph) => paragraph.getBoundingClientRect().top);
 
 const scrollToMiddle = (page: Page) =>
   page.evaluate(() => scrollTo(0, document.body.scrollHeight / 2));
@@ -244,13 +317,14 @@ test('first paint shows the text before the worker returns any layout', async ({
   expect(marks.text).toBeLessThan(marks.rows);
 });
 
-test('rows near the viewport come first and the top paragraph stays put as rows replace text', async ({
+test('rows near the viewport come first and the first visible text stays put as rows replace text', async ({
   page
 }) => {
   const release = await holdLayout(page);
   await openText(page, 'chapter.txt', CHAPTER);
-  await scrollToMiddle(page);
-  const before = await topParagraph(page);
+  await scrollIntoLongParagraph(page);
+  const top = await topParagraph(page);
+  const place = await firstVisibleCharacter(page);
   const heightBefore = await page.evaluate(() => document.body.scrollHeight);
   await page.evaluate(() => {
     const order: number[] = [];
@@ -268,35 +342,98 @@ test('rows near the viewport come first and the top paragraph stays put as rows 
   release();
 
   await laidOut(page);
+  await settled(page);
   expect(await page.evaluate(() => document.body.scrollHeight)).toBeGreaterThan(
     heightBefore
   );
-  expect(Math.abs((await topOf(page, before.index)) - before.top)).toBeLessThan(
-    1
-  );
+  await expectSamePlace(page, place, 'rows arrive');
   const order = await page.evaluate(
     () => (window as unknown as { order: number[] }).order
   );
-  expect(order.indexOf(before.index)).toBeLessThan(
-    order.indexOf(before.index + 40)
-  );
-  expect(order.indexOf(before.index)).toBeLessThan(
-    order.indexOf(before.index - 40)
-  );
+  expect(order.indexOf(top)).toBeLessThan(order.indexOf(top + 40));
+  expect(order.indexOf(top)).toBeLessThan(order.indexOf(top - 40));
   expect(await wrappedRows(page)).toEqual([]);
 });
 
-test('rotating the phone lays the rows out again for the wider column', async ({
+test('row swaps after the first layout do not measure the column again', async ({
+  page
+}) => {
+  await page.addInitScript(() => {
+    const counts = { column: 0 };
+    Object.assign(window, { counts });
+    const original = window.getComputedStyle;
+    window.getComputedStyle = (element, pseudo) => {
+      if (element.matches('[data-column]')) counts.column += 1;
+      return original(element, pseudo);
+    };
+  });
+  const measures = () =>
+    page.evaluate(
+      () => (window as unknown as { counts: { column: number } }).counts.column
+    );
+  await openText(page, 'chapter.txt', CHAPTER);
+  await expect(paragraphs(page).first()).toHaveAttribute('data-rows', '', {
+    timeout: 20_000
+  });
+  const first = await measures();
+  expect(first).toBeGreaterThan(0);
+  await laidOut(page);
+  await settled(page);
+  expect(await measures()).toBe(first);
+});
+
+test('rotating the phone lays the rows out again for the wider column and keeps the first visible text', async ({
   page
 }) => {
   await openText(page, 'chapter.txt', CHAPTER);
   await laidOut(page);
+  await settled(page);
   const portrait = await longestRow(page);
+  await scrollIntoLongParagraph(page);
   const { width, height } = page.viewportSize()!;
+
+  let place = await firstVisibleCharacter(page);
   await page.setViewportSize({ width: height, height: width });
   await expect.poll(() => longestRow(page)).toBeGreaterThan(portrait * 1.2);
   await laidOut(page);
+  await settled(page);
   expect(await wrappedRows(page)).toEqual([]);
+  await expectSamePlace(page, place, 'portrait to landscape');
+
+  await nextFrames(page);
+  place = await firstVisibleCharacter(page);
+  await page.setViewportSize({ width, height });
+  await expect.poll(() => longestRow(page)).toBeLessThanOrEqual(portrait);
+  await settled(page);
+  await expectSamePlace(page, place, 'landscape to portrait');
+});
+
+test('a paragraph whose layout fails at a new width falls back to plain text', async ({
+  page
+}) => {
+  await page.route('**/workers/layout.worker-*', async (route) => {
+    const response = await route.fetch();
+    const failAfterFirstWidth = `{
+      const listen = self.addEventListener.bind(self);
+      let firstWidth;
+      self.addEventListener = (type, handler, options) =>
+        listen(type, type !== 'message' ? handler : (event) => {
+          firstWidth ??= event.data.options.maxChars;
+          if (event.data.options.maxChars === firstWidth) handler(event);
+          else postMessage(event.data.texts.map(() => null));
+        }, options);
+    }\n`;
+    await route.fulfill({
+      response,
+      body: failAfterFirstWidth + (await response.text())
+    });
+  });
+  await openText(page, 'rain.txt', SHORT);
+  await laidOut(page);
+  const { width, height } = page.viewportSize()!;
+  await page.setViewportSize({ width: height, height: width });
+  await expect(rows(page)).toHaveCount(0);
+  expect(await paragraphs(page).allInnerTexts()).toEqual(SHORT.split('\n\n'));
 });
 
 test('a text handed off into an open reader lays out and takes settings', async ({
@@ -333,7 +470,8 @@ test('the settings sheet changes type live, keeps the reading place, and remembe
   await openText(page, 'chapter.txt', CHAPTER);
   await laidOut(page);
   await expectTapTargets(page.locator('header button'));
-  await scrollToMiddle(page);
+  await settled(page);
+  await scrollIntoLongParagraph(page);
 
   const sheet = await openSettings(page);
   expect(await visibleLines(sheet)).toEqual(SHEET_TEXT);
@@ -350,14 +488,14 @@ test('the settings sheet changes type live, keeps the reading place, and remembe
     paragraph.evaluate((element) => element.getBoundingClientRect().width);
 
   const size = Number.parseFloat(await style('fontSize'));
-  const anchor = await topParagraph(page);
+  const place = await firstVisibleCharacter(page);
   const longest = await longestRow(page);
   await sheet.getByRole('button', { name: 'Larger text' }).click();
   expect(Number.parseFloat(await style('fontSize'))).toBeGreaterThan(size);
-  expect(Math.abs((await topOf(page, anchor.index)) - anchor.top)).toBeLessThan(
-    1
-  );
+  await expectSamePlace(page, place, 'larger text, old rows');
   await expect.poll(() => longestRow(page)).toBeLessThan(longest);
+  await settled(page);
+  await expectSamePlace(page, place, 'larger text, new rows');
 
   const leading = Number.parseFloat(await style('lineHeight'));
   await sheet.getByRole('radio', { name: 'Loose' }).click();
