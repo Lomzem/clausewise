@@ -23,8 +23,13 @@ export interface Saved {
 }
 
 export interface Removed {
-  readonly saved: Saved | undefined;
+  readonly saved: Saved;
   readonly aliases: readonly DocKey[];
+}
+
+export interface Listed {
+  readonly key: DocKey;
+  readonly id: string;
 }
 
 const DATABASE = 'clausewise';
@@ -295,59 +300,65 @@ export const alias = (
 export const savePlace = (
   key: DocKey,
   id: string,
-  place: Anchor
+  place: Anchor,
+  read: number
 ): Effect.Effect<boolean, LibraryError> =>
   transaction('readwrite', ({ entries, places }) => {
     let written = false;
     const entry = entries.get(key);
     entry.onsuccess = () => {
-      if (parseEntry(entry.result)?.id !== id) return;
+      const saved = parseEntry(entry.result);
+      if (saved?.id !== id) return;
       places.put(place, key);
+      entries.put({ ...saved, read });
       written = true;
     };
     return () => written;
   });
 
 export const remove = (
-  key: DocKey,
-  id: string
-): Effect.Effect<Removed, LibraryError> =>
+  listed: readonly Listed[]
+): Effect.Effect<Removed[], LibraryError> =>
   transaction('readwrite', (stores) => {
-    let removed: Removed = { saved: undefined, aliases: [] };
-    const entry = stores.entries.get(key);
-    entry.onsuccess = () => {
-      if (parseEntry(entry.result)?.id !== id) return;
-      const saved = readSaved(stores, key, (found) => found);
-      const aliases = stores.aliases.index(ALIAS_TARGET).getAllKeys(key);
-      stores.entries.delete(key);
-      stores.docs.delete(key);
-      stores.places.delete(key);
-      aliases.onsuccess = () => {
-        for (const from of aliases.result) stores.aliases.delete(from);
-        removed = { saved: saved(), aliases: aliases.result as DocKey[] };
+    const removed: Removed[] = [];
+    for (const { key, id } of listed) {
+      const entry = stores.entries.get(key);
+      entry.onsuccess = () => {
+        if (parseEntry(entry.result)?.id !== id) return;
+        const saved = readSaved(stores, key, (found) => found);
+        const aliases = stores.aliases.index(ALIAS_TARGET).getAllKeys(key);
+        stores.entries.delete(key);
+        stores.docs.delete(key);
+        stores.places.delete(key);
+        aliases.onsuccess = () => {
+          for (const from of aliases.result) stores.aliases.delete(from);
+          const found = saved();
+          if (found !== undefined)
+            removed.push({ saved: found, aliases: aliases.result as DocKey[] });
+        };
       };
-    };
+    }
     return () => removed;
   });
 
-export const restore = ({
-  saved,
-  aliases
-}: Removed): Effect.Effect<boolean, LibraryError> =>
+export const restore = (
+  removed: readonly Removed[]
+): Effect.Effect<number, LibraryError> =>
   transaction('readwrite', (stores) => {
-    let restored = false;
-    if (saved === undefined) return () => restored;
-    const { entry, doc, place } = saved;
-    const existing = stores.entries.getKey(entry.key);
-    existing.onsuccess = () => {
-      if (existing.result !== undefined) return;
-      stores.aliases.delete(entry.key);
-      stores.entries.put(entry);
-      stores.docs.put(doc, entry.key);
-      if (place !== undefined) stores.places.put(place, entry.key);
-      restored = true;
-    };
-    for (const from of aliases) putAlias(stores, from, entry.key, false);
+    let restored = 0;
+    for (const { saved, aliases } of removed) {
+      const { entry, doc, place } = saved;
+      const existing = stores.entries.getKey(entry.key);
+      existing.onsuccess = () => {
+        if (existing.result !== undefined) return;
+        stores.aliases.delete(entry.key);
+        stores.entries.put(entry);
+        stores.docs.put(doc, entry.key);
+        if (place !== undefined) stores.places.put(place, entry.key);
+        restored += 1;
+      };
+      for (const from of aliases) putAlias(stores, from, entry.key, false);
+    }
     return () => restored;
   });
 

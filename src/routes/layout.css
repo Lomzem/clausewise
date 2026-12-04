@@ -156,7 +156,7 @@
   }
 }
 
-button {
+button:not([data-slot='checkbox']) {
   min-block-size: calc(var(--spacing) * 11);
   min-inline-size: calc(var(--spacing) * 11);
 }

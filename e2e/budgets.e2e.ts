@@ -207,10 +207,9 @@ const routes: { readonly [T in Task]: Route } = {
       for (const name of NOTES) await saveNote(page, name);
     },
     run: async (user) => {
-      for (const name of NOTES.toReversed()) {
-        await user.tap(saved(user.page, name));
-        await user.tap(button(user.page, 'Remove'));
-      }
+      await user.tap(button(user.page, 'Edit'));
+      await user.tap(button(user.page, 'Select all'));
+      await user.tap(button(user.page, `Remove ${String(NOTES.length)}`));
       await expect(
         user.page.getByRole('main').getByRole('listitem')
       ).toHaveCount(0);
@@ -301,10 +300,7 @@ const routes: { readonly [T in Task]: Route } = {
   }
 };
 
-const overBudget = new Set<Task>([
-  'remove every saved document',
-  'resume reading after a quick reload'
-]);
+const overBudget = new Set<Task>(['resume reading after a quick reload']);
 
 for (const [task, budget] of Object.entries(budgets) as [
   Task,
