@@ -1,0 +1,655 @@
+export type Tier = 'must' | 'tracked';
+
+export type GoldenEntry = {
+  readonly id: string;
+  readonly tier: Tier;
+  readonly text: string;
+  readonly expected: string;
+  readonly maxChars?: number;
+  readonly source?: string;
+};
+
+export const defaultMaxChars = 1000;
+
+const layout = (strings: TemplateStringsArray): string =>
+  strings.join('').replace(/^\n/u, '').replace(/\n$/u, '');
+
+export const golden: readonly GoldenEntry[] = [
+  {
+    id: 'sentences-start-at-depth-zero',
+    tier: 'must',
+    text: 'The sun rose. The birds sang. Nobody woke.',
+    expected: layout`
+The sun rose.
+The birds sang.
+Nobody woke.
+`
+  },
+  {
+    id: 'abbreviations-do-not-end-sentences',
+    tier: 'must',
+    text: 'Dr. Smith met Mr. Jones in the U.S. last year. They talked.',
+    expected: layout`
+Dr. Smith met Mr. Jones in the U.S. last year.
+They talked.
+`
+  },
+  {
+    id: 'abbreviation-inside-parentheses',
+    tier: 'tracked',
+    text: 'Bring a fruit (e.g. an apple) to class. Then rest.',
+    expected: layout`
+Bring a fruit
+  (e.g. an apple)
+to class.
+Then rest.
+`
+  },
+  {
+    id: 'question-with-relative-clause',
+    tier: 'tracked',
+    text: 'Who is at the door? Is it the man who called yesterday?',
+    expected: layout`
+Who is at the door?
+Is it the man
+  who called yesterday?
+`
+  },
+  {
+    id: 'embedded-and-direct-questions-do-not-break',
+    tier: 'must',
+    text: 'I wonder who left the door open. Which road should we take?',
+    expected: layout`
+I wonder who left the door open.
+Which road should we take?
+`
+  },
+  {
+    id: 'numbers-and-exclamations',
+    tier: 'must',
+    text: 'We won 3 to 2! The crowd of 45,000 cheered for 10.5 minutes.',
+    expected: layout`
+We won 3 to 2!
+The crowd of 45,000 cheered for 10.5 minutes.
+`
+  },
+  {
+    id: 'subordinate-because',
+    tier: 'tracked',
+    text: 'We stayed inside because it was raining.',
+    expected: layout`
+We stayed inside
+  because it was raining.
+`
+  },
+  {
+    id: 'subordinate-fronted-although',
+    tier: 'tracked',
+    text: 'Although the road was icy, we drove to town.',
+    expected: layout`
+Although the road was icy,
+we drove to town.
+`
+  },
+  {
+    id: 'subordinate-even-though-after-comma',
+    tier: 'tracked',
+    text: 'She smiled, even though she was tired.',
+    expected: layout`
+She smiled,
+  even though she was tired.
+`
+  },
+  {
+    id: 'subordinate-so-that',
+    tier: 'tracked',
+    text: 'He spoke slowly so that everyone could follow.',
+    expected: layout`
+He spoke slowly
+  so that everyone could follow.
+`
+  },
+  {
+    id: 'subordinate-until-then-unless',
+    tier: 'tracked',
+    text: 'I will wait here until you return, unless the train is late.',
+    expected: layout`
+I will wait here
+  until you return,
+  unless the train is late.
+`
+  },
+  {
+    id: 'subordinate-whereas',
+    tier: 'tracked',
+    text: 'Cats sleep all day, whereas dogs need long walks.',
+    expected: layout`
+Cats sleep all day,
+  whereas dogs need long walks.
+`
+  },
+  {
+    id: 'since-as-preposition-and-subordinator',
+    tier: 'tracked',
+    text: 'We have lived here since 1990. Since you asked, I will tell you.',
+    expected: layout`
+We have lived here since 1990.
+Since you asked,
+I will tell you.
+`
+  },
+  {
+    id: 'after-as-preposition-before-as-subordinator',
+    tier: 'tracked',
+    text: 'After dinner we walked home before the storm began.',
+    expected: layout`
+After dinner we walked home
+  before the storm began.
+`
+  },
+  {
+    id: 'subordinate-if',
+    tier: 'tracked',
+    text: 'You can stay if you are quiet.',
+    expected: layout`
+You can stay
+  if you are quiet.
+`
+  },
+  {
+    id: 'subordinate-fronted-while',
+    tier: 'tracked',
+    text: 'While Anna cooked, Ben set the table.',
+    expected: layout`
+While Anna cooked,
+Ben set the table.
+`
+  },
+  {
+    id: 'when-as-question-and-subordinator',
+    tier: 'tracked',
+    text: 'When will the train arrive? Call me when it arrives.',
+    expected: layout`
+When will the train arrive?
+Call me
+  when it arrives.
+`
+  },
+  {
+    id: 'relative-who-center-embedded',
+    tier: 'tracked',
+    text: 'The man who lives next door is a doctor.',
+    expected: layout`
+The man
+  who lives next door
+is a doctor.
+`
+  },
+  {
+    id: 'relative-which-nonrestrictive',
+    tier: 'tracked',
+    text: 'My car, which is very old, still runs well.',
+    expected: layout`
+My car,
+  which is very old,
+still runs well.
+`
+  },
+  {
+    id: 'relative-whose',
+    tier: 'tracked',
+    text: 'I met a writer whose books sell well.',
+    expected: layout`
+I met a writer
+  whose books sell well.
+`
+  },
+  {
+    id: 'relative-whom-after-preposition',
+    tier: 'tracked',
+    text: 'This is the friend with whom I traveled.',
+    expected: layout`
+This is the friend
+  with whom I traveled.
+`
+  },
+  {
+    id: 'that-as-relative-pronoun',
+    tier: 'tracked',
+    text: 'The book that I borrowed was excellent.',
+    expected: layout`
+The book
+  that I borrowed
+was excellent.
+`
+  },
+  {
+    id: 'that-as-complementizer',
+    tier: 'tracked',
+    text: 'She said that the train was late.',
+    expected: layout`
+She said that the train was late.
+`
+  },
+  {
+    id: 'that-as-determiner',
+    tier: 'tracked',
+    text: 'I want that blue coat.',
+    expected: layout`
+I want that blue coat.
+`
+  },
+  {
+    id: 'that-as-demonstrative-pronoun',
+    tier: 'tracked',
+    text: 'That is what I meant.',
+    expected: layout`
+That is what I meant.
+`
+  },
+  {
+    id: 'that-complementizer-then-relative',
+    tier: 'tracked',
+    text: 'He knew that the house that his father built was safe.',
+    expected: layout`
+He knew that the house
+  that his father built
+was safe.
+`
+  },
+  {
+    id: 'that-after-content-noun',
+    tier: 'tracked',
+    text: 'The fact that he lied surprised nobody.',
+    expected: layout`
+The fact that he lied surprised nobody.
+`
+  },
+  {
+    id: 'that-after-pronoun-antecedent',
+    tier: 'tracked',
+    text: 'Those that remain will be rewarded.',
+    expected: layout`
+Those
+  that remain
+will be rewarded.
+`
+  },
+  {
+    id: 'center-embedded-twice',
+    tier: 'tracked',
+    text: 'The rat that the cat that the dog chased killed ate the malt.',
+    expected: layout`
+The rat
+  that the cat
+    that the dog chased
+  killed
+ate the malt.
+`
+  },
+  {
+    id: 'center-embedded-object-relative',
+    tier: 'tracked',
+    text: 'The senator who the reporter criticized resigned.',
+    expected: layout`
+The senator
+  who the reporter criticized
+resigned.
+`
+  },
+  {
+    id: 'coordinate-and-after-comma-only',
+    tier: 'tracked',
+    text: 'I came and I left. The lights went out, and the room fell silent.',
+    expected: layout`
+I came and I left.
+The lights went out,
+and the room fell silent.
+`
+  },
+  {
+    id: 'coordinate-but',
+    tier: 'tracked',
+    text: 'I called him twice, but he never answered.',
+    expected: layout`
+I called him twice,
+but he never answered.
+`
+  },
+  {
+    id: 'coordinate-semicolon-however',
+    tier: 'tracked',
+    text: 'The plan was simple; however, nobody followed it.',
+    expected: layout`
+The plan was simple;
+however, nobody followed it.
+`
+  },
+  {
+    id: 'coordinate-semicolon',
+    tier: 'tracked',
+    text: 'Some guests stayed; others left early.',
+    expected: layout`
+Some guests stayed;
+others left early.
+`
+  },
+  {
+    id: 'coordinate-without-conjunction',
+    tier: 'tracked',
+    text: 'He came, he saw, and he conquered.',
+    expected: layout`
+He came,
+he saw,
+and he conquered.
+`
+  },
+  {
+    id: 'list-of-bare-nouns',
+    tier: 'tracked',
+    text: 'We bought apples, pears, and plums at the market.',
+    expected: layout`
+We bought apples, pears, and plums at the market.
+`
+  },
+  {
+    id: 'list-of-noun-phrases-is-not-apposition',
+    tier: 'tracked',
+    text: 'She packed a map, a lamp, and a knife.',
+    expected: layout`
+She packed a map, a lamp, and a knife.
+`
+  },
+  {
+    id: 'appositive',
+    tier: 'tracked',
+    text: 'My brother, a doctor in Boston, visits every summer.',
+    expected: layout`
+My brother,
+  a doctor in Boston,
+visits every summer.
+`
+  },
+  {
+    id: 'parenthetical-however',
+    tier: 'tracked',
+    text: 'The answer, however, was wrong.',
+    expected: layout`
+The answer,
+  however,
+was wrong.
+`
+  },
+  {
+    id: 'parenthetical-of-course',
+    tier: 'tracked',
+    text: 'It was, of course, too late.',
+    expected: layout`
+It was,
+  of course,
+too late.
+`
+  },
+  {
+    id: 'em-dash-pair-unspaced',
+    tier: 'tracked',
+    text: 'The old house—built in 1850—still stands.',
+    expected: layout`
+The old house
+  —built in 1850—
+still stands.
+`
+  },
+  {
+    id: 'em-dash-single-spaced',
+    tier: 'tracked',
+    text: 'He had one goal — to win the race.',
+    expected: layout`
+He had one goal
+  — to win the race.
+`
+  },
+  {
+    id: 'double-hyphen-dashes',
+    tier: 'tracked',
+    text: 'I knew it--everyone knew it--but I said nothing.',
+    expected: layout`
+I knew it
+  --everyone knew it--
+but I said nothing.
+`
+  },
+  {
+    id: 'parentheses-around-relative-clause',
+    tier: 'tracked',
+    text: 'The museum (which opened in 2001) attracts many visitors.',
+    expected: layout`
+The museum
+  (which opened in 2001)
+attracts many visitors.
+`
+  },
+  {
+    id: 'quotation-with-attribution',
+    tier: 'tracked',
+    text: '"I am tired," she said, "and I want to go home."',
+    expected: layout`
+"I am tired," she said,
+"and I want to go home."
+`
+  },
+  {
+    id: 'dialogue',
+    tier: 'must',
+    text: '“Where are you going?” asked Tom. “Home,” I said.',
+    expected: layout`
+“Where are you going?” asked Tom.
+“Home,” I said.
+`
+  },
+  {
+    id: 'pd-doyle-you-see',
+    tier: 'tracked',
+    source:
+      'Arthur Conan Doyle, A Scandal in Bohemia (1891), https://www.gutenberg.org/ebooks/1661',
+    text: '“You see, but you do not observe.”',
+    expected: layout`
+“You see,
+but you do not observe.”
+`
+  },
+  {
+    id: 'url-stays-whole',
+    tier: 'tracked',
+    text: 'Read the guide at https://example.com/docs?id=1 before you start.',
+    expected: layout`
+Read the guide at https://example.com/docs?id=1
+  before you start.
+`
+  },
+  {
+    id: 'unicode-names',
+    tier: 'tracked',
+    text: 'Zoë and José visited Kraków, which was beautiful.',
+    expected: layout`
+Zoë and José visited Kraków,
+  which was beautiful.
+`
+  },
+  {
+    id: 'fronted-clause-then-nonrestrictive-relative',
+    tier: 'tracked',
+    text: 'When I arrived, John, who was tall, greeted me.',
+    expected: layout`
+When I arrived,
+John,
+  who was tall,
+greeted me.
+`
+  },
+  {
+    id: 'depth-caps-at-three',
+    tier: 'tracked',
+    text: 'This is the dog that chased the cat that killed the rat that ate the malt that lay in the house.',
+    expected: layout`
+This is the dog
+  that chased the cat
+    that killed the rat
+      that ate the malt
+      that lay in the house.
+`
+  },
+  {
+    id: 'wrap-at-latest-phrase-boundary',
+    tier: 'tracked',
+    maxChars: 40,
+    text: 'The quick brown fox jumped over the lazy dog in the garden behind the old house.',
+    expected: layout`
+The quick brown fox jumped
+  over the lazy dog in the garden
+  behind the old house.
+`
+  },
+  {
+    id: 'wrap-keeps-long-word-whole',
+    tier: 'tracked',
+    maxChars: 10,
+    text: 'Antidisestablishmentarianism is long.',
+    expected: layout`
+Antidisestablishmentarianism
+  is long.
+`
+  },
+  {
+    id: 'wrap-long-sentence-without-punctuation',
+    tier: 'tracked',
+    maxChars: 30,
+    text: 'we walked and walked for hours without stopping because the road kept going on and on',
+    expected: layout`
+we walked and walked for hours
+  without stopping
+  because the road kept going on
+    and on
+`
+  },
+  {
+    id: 'legal-indemnity-clause',
+    tier: 'tracked',
+    maxChars: 60,
+    text: 'Notwithstanding any other provision of this Agreement, the Licensee shall indemnify the Licensor against all claims that arise from the use of the Software, provided that the Licensor notifies the Licensee in writing within thirty days after the claim is made, and the Licensee shall have sole control of the defense of any such claim unless the Licensor elects to retain its own counsel at its own expense.',
+    expected: layout`
+Notwithstanding any other provision of this Agreement,
+  the Licensee shall indemnify the Licensor against all claims
+  that arise from the use of the Software,
+provided that the Licensor notifies the Licensee in writing
+  within thirty days
+  after the claim is made,
+and the Licensee shall have sole control of the defense
+  of any such claim
+  unless the Licensor elects to retain its own counsel
+    at its own expense.
+`
+  },
+  {
+    id: 'academic-sleep-study',
+    tier: 'tracked',
+    text: 'Although previous studies have suggested that sleep deprivation impairs memory consolidation, the mechanisms that underlie this effect remain poorly understood, and researchers who have attempted to isolate them have reported results that are often contradictory, which suggests that methodological differences, such as the timing of testing and the duration of deprivation, may account for much of the variation that is observed across laboratories.',
+    expected: layout`
+Although previous studies have suggested that sleep deprivation impairs memory consolidation,
+the mechanisms
+  that underlie this effect
+remain poorly understood,
+and researchers
+  who have attempted to isolate them
+have reported results
+  that are often contradictory,
+  which suggests that methodological differences,
+    such as the timing of testing and the duration of deprivation,
+  may account for much of the variation
+    that is observed across laboratories.
+`
+  },
+  {
+    id: 'pd-austen-truth-universally-acknowledged',
+    tier: 'tracked',
+    source:
+      'Jane Austen, Pride and Prejudice (1813), https://www.gutenberg.org/ebooks/1342',
+    text: 'It is a truth universally acknowledged, that a single man in possession of a good fortune, must be in want of a wife.',
+    expected: layout`
+It is a truth universally acknowledged, that a single man in possession of a good fortune, must be in want of a wife.
+`
+  },
+  {
+    id: 'pd-melville-some-years-ago',
+    tier: 'tracked',
+    source:
+      'Herman Melville, Moby-Dick (1851), https://www.gutenberg.org/ebooks/2701',
+    text: 'Some years ago—never mind how long precisely—having little or no money in my purse, and nothing particular to interest me on shore, I thought I would sail about a little and see the watery part of the world.',
+    expected: layout`
+Some years ago
+  —never mind how long precisely—
+having little or no money in my purse, and nothing particular to interest me on shore, I thought I would sail about a little and see the watery part of the world.
+`
+  },
+  {
+    id: 'pd-lincoln-four-score',
+    tier: 'tracked',
+    source:
+      'Abraham Lincoln, Gettysburg Address (1863), https://www.gutenberg.org/ebooks/4',
+    text: 'Four score and seven years ago our fathers brought forth on this continent, a new nation, conceived in Liberty, and dedicated to the proposition that all men are created equal.',
+    expected: layout`
+Four score and seven years ago our fathers brought forth on this continent,
+  a new nation,
+conceived in Liberty, and dedicated to the proposition that all men are created equal.
+`
+  },
+  {
+    id: 'pd-dickens-best-of-times',
+    tier: 'tracked',
+    source:
+      'Charles Dickens, A Tale of Two Cities (1859), https://www.gutenberg.org/ebooks/98',
+    text: 'It was the best of times, it was the worst of times, it was the age of wisdom, it was the age of foolishness.',
+    expected: layout`
+It was the best of times,
+it was the worst of times,
+it was the age of wisdom,
+it was the age of foolishness.
+`
+  },
+  {
+    id: 'pd-doyle-reasoning-machine',
+    tier: 'tracked',
+    source:
+      'Arthur Conan Doyle, A Scandal in Bohemia (1891), https://www.gutenberg.org/ebooks/1661',
+    text: 'He was, I take it, the most perfect reasoning and observing machine that the world has seen, but as a lover he would have placed himself in a false position.',
+    expected: layout`
+He was,
+  I take it,
+the most perfect reasoning and observing machine
+  that the world has seen,
+but as a lover he would have placed himself in a false position.
+`
+  },
+  {
+    id: 'pd-doyle-all-emotions',
+    tier: 'tracked',
+    source:
+      'Arthur Conan Doyle, A Scandal in Bohemia (1891), https://www.gutenberg.org/ebooks/1661',
+    text: 'All emotions, and that one particularly, were abhorrent to his cold, precise but admirably balanced mind.',
+    expected: layout`
+All emotions,
+  and that one particularly,
+were abhorrent to his cold, precise but admirably balanced mind.
+`
+  },
+  {
+    id: 'pd-doyle-not-that',
+    tier: 'tracked',
+    source:
+      'Arthur Conan Doyle, A Scandal in Bohemia (1891), https://www.gutenberg.org/ebooks/1661',
+    text: 'It was not that he felt any emotion akin to love for Irene Adler.',
+    expected: layout`
+It was not that he felt any emotion akin to love for Irene Adler.
+`
+  }
+];

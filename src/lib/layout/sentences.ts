@@ -1,0 +1,54 @@
+import {
+  closingPunctuation,
+  nonTerminalAbbreviations,
+  openingQuotes,
+  sentenceEnders
+} from './lexicon.ts';
+import type { RawToken } from './tokenize.ts';
+
+const endsSentenceWord = (token: RawToken): boolean =>
+  token.kind === 'word' &&
+  token.text.endsWith('.') &&
+  !nonTerminalAbbreviations.has(token.text.toLowerCase()) &&
+  !/^\p{L}\.$/u.test(token.text);
+
+const startsLikeSentence = (
+  tokens: readonly RawToken[],
+  at: number
+): boolean => {
+  let index = at;
+  while (tokens[index] && openingQuotes.has(tokens[index]!.text)) index += 1;
+  const first = tokens[index]?.text ?? '';
+  return /^[\p{Lu}\p{N}]/u.test(first) || index >= tokens.length;
+};
+
+export const splitSentences = <T extends RawToken>(
+  tokens: readonly T[]
+): T[][] => {
+  const sentences: T[][] = [];
+  let start = 0;
+  for (let index = 0; index < tokens.length; index += 1) {
+    const token = tokens[index]!;
+    const ends =
+      (token.kind === 'punctuation' && sentenceEnders.has(token.text)) ||
+      endsSentenceWord(token);
+    if (!ends) continue;
+    let last = index;
+    while (
+      tokens[last + 1] &&
+      !tokens[last]!.spaceAfter &&
+      closingPunctuation.has(tokens[last + 1]!.text)
+    ) {
+      last += 1;
+    }
+    if (last + 1 < tokens.length && !startsLikeSentence(tokens, last + 1)) {
+      index = last;
+      continue;
+    }
+    sentences.push(tokens.slice(start, last + 1));
+    start = last + 1;
+    index = last;
+  }
+  if (start < tokens.length) sentences.push(tokens.slice(start));
+  return sentences;
+};
