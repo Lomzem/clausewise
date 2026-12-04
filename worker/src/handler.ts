@@ -19,19 +19,21 @@ class FetchFailure extends Error {
   }
 }
 
-const isAllowedOrigin = (origin: string | null): origin is string => {
-  if (origin === null) return false;
-  if (origin === PAGES_ORIGIN) return true;
+type AllowedOrigin = string & { readonly __brand: 'AllowedOrigin' };
+
+const allowedOrigin = (origin: string | null): AllowedOrigin | null => {
+  if (origin === null) return null;
+  if (origin === PAGES_ORIGIN) return origin as AllowedOrigin;
   const url = URL.parse(origin);
-  return (
+  const isDevOrigin =
     url !== null &&
     url.origin === origin &&
     url.protocol === 'http:' &&
-    DEV_HOSTS.has(url.hostname)
-  );
+    DEV_HOSTS.has(url.hostname);
+  return isDevOrigin ? (origin as AllowedOrigin) : null;
 };
 
-const corsHeaders = (origin: string): Record<string, string> => ({
+const corsHeaders = (origin: AllowedOrigin): Record<string, string> => ({
   'Access-Control-Allow-Origin': origin,
   'Access-Control-Expose-Headers': 'X-Final-URL',
   Vary: 'Origin'
@@ -198,8 +200,8 @@ export const handle = async (
   request: Request,
   timeoutMs = UPSTREAM_TIMEOUT_MS
 ): Promise<Response> => {
-  const origin = request.headers.get('Origin');
-  if (!isAllowedOrigin(origin)) {
+  const origin = allowedOrigin(request.headers.get('Origin'));
+  if (origin === null) {
     return errorResponse(403, 'This origin is not allowed');
   }
   const cors = corsHeaders(origin);
