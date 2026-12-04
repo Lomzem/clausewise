@@ -1125,24 +1125,31 @@ const savesFail = (page: Page) =>
 const savesKeepFailing = (page: Page) =>
   page.evaluate(() => sessionStorage.setItem('failSaves', ''));
 
-test('a new document that cannot be saved stays open to read, and Retry saves it', async ({
+test('a new document that cannot be saved stays open to read, and Retry saves it at the place being read', async ({
   page
 }) => {
   await failSaves(page);
   await page.goto('./');
   await savesFail(page);
   await page.getByLabel('Choose file').setInputFiles({
-    name: 'rain.txt',
+    name: 'chapter.txt',
     mimeType: 'text/plain',
-    buffer: Buffer.from(NOTES.rain)
+    buffer: CHAPTER
   });
-  await expect(paragraphs(page)).toHaveText([NOTES.rain]);
+  await laidOut(page);
+  await settled(page);
   await expect(saveFailed(page)).toBeVisible();
+  await scrollToMiddle(page);
+  await nextFrames(page);
+  const place = await firstVisibleCharacter(page);
   await savesWork(page);
   await page.getByRole('button', { name: 'Retry' }).click();
   await expect(saveFailed(page)).toHaveCount(0);
+  await expect(page.getByRole('button', { name: 'Remove' })).toBeVisible();
+  await nextFrames(page);
+  await expectSamePlace(page, place, 'after Retry');
   await close(page);
-  await expect(saved(page, 'rain')).toBeVisible();
+  await expect(saved(page, 'chapter')).toBeVisible();
 });
 
 test('a reading place that cannot be saved keeps the reader going, Retry saves it, and the warning leaves once a save works or the document closes', async ({

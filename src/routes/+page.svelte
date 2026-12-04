@@ -224,7 +224,8 @@
       const again = await keep();
       if (current !== attempt) return;
       if (!again.ok) return unsaved(() => void retry());
-      if (again.value.doc === doc) read(doc, again.value);
+      if (again.value.doc === doc && view.kind === 'reading')
+        view = { ...view, saved: again.value };
     };
     unsaved(() => void retry());
   };
@@ -314,18 +315,13 @@
     const reader = attempt;
     let latest: Anchor | undefined;
     let warned = false;
-    let rejected = false;
     const save = async (place: Anchor): Promise<boolean> => {
       latest = place;
-      if (reader === attempt && !rejected) checkpoint(saved, place);
+      if (reader === attempt) checkpoint(saved, place);
       const written = await fromLibrary((library) =>
         library.savePlace(key, id, place, share(place))
       );
       if (written.ok) {
-        const restored = rejected && written.value && latest === place;
-        rejected = !written.value;
-        if (reader === attempt && rejected) forgetCheckpoint();
-        if (reader === attempt && restored) checkpoint(saved, place);
         if (warned) toast.dismiss(UNSAVED);
         warned = false;
         return written.value;

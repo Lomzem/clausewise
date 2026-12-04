@@ -245,7 +245,7 @@ const touchLater = (saved: Saved, now: number) =>
     const current = entries.get(saved.entry.key);
     current.onsuccess = () => {
       if (parseEntry(current.result)?.id === saved.entry.id)
-        touch(entries, saved, now);
+        entries.put({ ...(current.result as object), opened: now });
     };
     return () => undefined;
   });
