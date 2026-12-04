@@ -21,10 +21,14 @@ export const openText = async (
   await expect(paragraphs(page).first()).toBeVisible();
 };
 
-export const laidOut = (page: Page) =>
-  expect(article(page).locator('p:not([data-rows])')).toHaveCount(0, {
+export const laidOut = async (page: Page) => {
+  await expect(article(page).locator('p[data-rows]').first()).toBeAttached({
     timeout: 20_000
   });
+  await expect(article(page).locator('p:not([data-rows])')).toHaveCount(0, {
+    timeout: 20_000
+  });
+};
 
 export const longestRow = (page: Page) =>
   rows(page).evaluateAll((elements) =>

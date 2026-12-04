@@ -240,15 +240,25 @@ export const open = (
     )
   );
 
+const touchLater = (saved: Saved, now: number) =>
+  transaction('readwrite', ({ entries }) => {
+    const current = entries.get(saved.entry.key);
+    current.onsuccess = () => {
+      if (parseEntry(current.result)?.id === saved.entry.id)
+        touch(entries, saved, now);
+    };
+    return () => undefined;
+  });
+
 export const openSaved = (
   key: DocKey,
   now: number
 ): Effect.Effect<Saved | undefined, LibraryError> =>
-  transaction('readwrite', (stores) =>
-    readSaved(
-      stores,
-      key,
-      (saved) => saved && touch(stores.entries, saved, now)
+  transaction('readonly', (stores) =>
+    readSaved(stores, key, (saved) => saved)
+  ).pipe(
+    Effect.tap((saved) =>
+      saved === undefined ? Effect.void : Effect.ignore(touchLater(saved, now))
     )
   );
 

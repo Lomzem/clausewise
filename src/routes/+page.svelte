@@ -189,6 +189,7 @@
 
   const open = async (source: Source, cleared: () => void = () => {}) => {
     const current = ++attempt;
+    toast.dismiss(UNSAVED);
     view = { kind: 'importing', title: pendingTitle(source) };
     const requested = await keyOf(source);
     const existing =
@@ -223,7 +224,7 @@
       const again = await keep();
       if (current !== attempt) return;
       if (!again.ok) return unsaved(() => void retry());
-      read(view.kind === 'reading' ? view.doc : doc, again.value);
+      if (again.value.doc === doc) read(doc, again.value);
     };
     unsaved(() => void retry());
   };
@@ -313,14 +314,18 @@
     const reader = attempt;
     let latest: Anchor | undefined;
     let warned = false;
+    let rejected = false;
     const save = async (place: Anchor): Promise<boolean> => {
       latest = place;
-      if (reader === attempt) checkpoint(saved, place);
+      if (reader === attempt && !rejected) checkpoint(saved, place);
       const written = await fromLibrary((library) =>
         library.savePlace(key, id, place, share(place))
       );
       if (written.ok) {
-        if (!written.value && reader === attempt) forgetCheckpoint();
+        const restored = rejected && written.value && latest === place;
+        rejected = !written.value;
+        if (reader === attempt && rejected) forgetCheckpoint();
+        if (reader === attempt && restored) checkpoint(saved, place);
         if (warned) toast.dismiss(UNSAVED);
         warned = false;
         return written.value;
@@ -329,7 +334,7 @@
         warned = true;
         unsaved(() => {
           warned = false;
-          if (latest !== undefined) void save(latest);
+          if (reader === attempt && latest !== undefined) void save(latest);
         });
       }
       return false;
@@ -477,7 +482,7 @@
     early?.stop();
     if (early?.choice === 'link') entry = 'link';
     if (early?.choice === 'paste') void pasteFrom(early.pasted);
-    if ('resuming' in document.documentElement.dataset) void resume();
+    if (early?.resume === true && early.choice === undefined) void resume();
     delete document.documentElement.dataset.resuming;
     void refreshList();
     if (typeof requestIdleCallback === 'function')

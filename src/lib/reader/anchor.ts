@@ -32,7 +32,7 @@ export const anchorSaver = (
     saving = next;
     void save(next).then((ok) => {
       if (saving === next) saving = undefined;
-      if (ok) committed = next;
+      committed = ok ? next : undefined;
     });
   };
 

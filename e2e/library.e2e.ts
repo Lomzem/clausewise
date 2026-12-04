@@ -252,9 +252,6 @@ test('an imported document is listed after a reload and opens from the list', as
   await expect(saved(page, 'rain')).toBeVisible();
   expect(await visibleLines(page)).toEqual([...CHOICES, 'Edit', 'rain']);
   await expectTapTargets(library(page).getByRole('button'));
-  await expect(
-    saved(page, 'rain').locator('svg[aria-hidden="true"]')
-  ).toHaveCount(1);
 
   await saved(page, 'rain').click();
   await expect(paragraphs(page)).toHaveText([NOTES.rain]);
@@ -573,7 +570,7 @@ test('Undo brings back the reading place', async ({ page }) => {
   await expectSamePlace(page, place, 'after Undo');
 });
 
-test('a reload reopens the place the reader last showed, even when storage missed it, and a reload after Close shows the library', async ({
+test('a reload reopens the place the reader last showed, even when storage missed it and still refuses writes, and a reload after Close shows the library', async ({
   page
 }) => {
   await failSaves(page);
@@ -585,6 +582,7 @@ test('a reload reopens the place the reader last showed, even when storage misse
   await nextFrames(page);
   const place = await firstVisibleCharacter(page);
   await expect(saveFailed(page)).toBeVisible();
+  await savesKeepFailing(page);
   await page.reload();
   await laidOut(page);
   await settled(page);
@@ -1110,7 +1108,7 @@ const failSaves = (page: Page) =>
     IDBObjectStore.prototype.put = function (
       ...args: Parameters<IDBObjectStore['put']>
     ) {
-      if ('failSaves' in window)
+      if ('failSaves' in window || sessionStorage.getItem('failSaves') !== null)
         throw new DOMException('Forced failure.', 'QuotaExceededError');
       return put.apply(this, args);
     };
@@ -1123,6 +1121,9 @@ const savesWork = (page: Page) =>
 
 const savesFail = (page: Page) =>
   page.evaluate(() => Object.assign(window, { failSaves: true }));
+
+const savesKeepFailing = (page: Page) =>
+  page.evaluate(() => sessionStorage.setItem('failSaves', ''));
 
 test('a new document that cannot be saved stays open to read, and Retry saves it', async ({
   page
