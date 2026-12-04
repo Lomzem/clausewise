@@ -16,6 +16,10 @@ const HANDOFF = [
   'The letter came on Tuesday, and nobody in the house would open it.',
   'By evening the fog had lifted, so they walked down to the river together.'
 ].join('\n\n');
+const LONG_LINK = [
+  `Read https://example.com/${'archive/'.repeat(40)}chapter-one.html before Monday.`,
+  'The second paragraph is ordinary prose that wraps the usual way.'
+].join('\n\n');
 const SHEET_TEXT = [
   'Text settings',
   'Text size',
@@ -203,6 +207,57 @@ const openSettings = async (page: Page) => {
   );
   return sheet;
 };
+
+const visibleBox = (locator: Locator) =>
+  locator.evaluate((element) => {
+    const box = element.getBoundingClientRect();
+    return {
+      name: element.getAttribute('aria-label') ?? element.textContent?.trim(),
+      width: Math.min(box.right, innerWidth) - Math.max(box.left, 0),
+      height: Math.min(box.bottom, innerHeight) - Math.max(box.top, 0)
+    };
+  });
+
+const expectVisibleTapTarget = async (locator: Locator) => {
+  const box = await visibleBox(locator);
+  expect(box.width, `${box.name} visible width`).toBeGreaterThanOrEqual(44);
+  expect(box.height, `${box.name} visible height`).toBeGreaterThanOrEqual(44);
+};
+
+const contrastOver = (
+  page: Page,
+  pairs: readonly (readonly [readonly string[], readonly string[]])[]
+) =>
+  page.evaluate((pairs) => {
+    const canvas = document.createElement('canvas');
+    canvas.width = 1;
+    canvas.height = 1;
+    const context = canvas.getContext('2d', { willReadFrequently: true })!;
+    const paint = (...layers: string[]) => {
+      context.clearRect(0, 0, 1, 1);
+      for (const layer of layers) {
+        context.fillStyle = layer;
+        context.fillRect(0, 0, 1, 1);
+      }
+      return [...context.getImageData(0, 0, 1, 1).data.slice(0, 3)];
+    };
+    const luminance = (rgb: number[]) => {
+      const [red, green, blue] = rgb.map((channel) => {
+        const value = channel / 255;
+        return value <= 0.04045
+          ? value / 12.92
+          : ((value + 0.055) / 1.055) ** 2.4;
+      });
+      return 0.2126 * red! + 0.7152 * green! + 0.0722 * blue!;
+    };
+    return pairs.map(([first, second]) => {
+      const [light, dark] = [
+        luminance(paint(...first)),
+        luminance(paint(...second))
+      ].sort((x, y) => y - x);
+      return (light! + 0.05) / (dark! + 0.05);
+    });
+  }, pairs);
 
 const expectTapTargets = async (locator: Locator) => {
   const boxes = await locator.evaluateAll((elements) =>
@@ -464,6 +519,44 @@ test('a text handed off into an open reader lays out and takes settings', async 
   expect(await size()).toBeGreaterThan(before);
 });
 
+test('a long link stays inside the column', async ({ page }) => {
+  const release = await holdLayout(page);
+  await openText(page, 'link.txt', LONG_LINK);
+  const overflow = () =>
+    page.evaluate(
+      () =>
+        document.documentElement.scrollWidth -
+        document.documentElement.clientWidth
+    );
+  expect(await overflow()).toBe(0);
+  release();
+  await laidOut(page);
+  expect(await overflow()).toBe(0);
+});
+
+for (const [orientation, size] of [
+  ['portrait', undefined],
+  ['landscape', { width: 667, height: 320 }]
+] as const) {
+  test(`every settings control is fully visible and tappable in ${orientation}`, async ({
+    page
+  }) => {
+    if (size !== undefined) await page.setViewportSize(size);
+    await openText(page, 'rain.txt', SHORT);
+    const sheet = await openSettings(page);
+    await expect(
+      sheet.getByRole('heading', { name: 'Text settings' })
+    ).toBeInViewport();
+    await expectVisibleTapTarget(sheet.getByRole('button', { name: 'Close' }));
+    const controls = sheet.locator('button, [data-slot="toggle-group-item"]');
+    expect(await controls.count()).toBe(13);
+    for (const control of await controls.all()) {
+      await control.scrollIntoViewIfNeeded();
+      await expectVisibleTapTarget(control);
+    }
+  });
+}
+
 test('the settings sheet changes type live, keeps the reading place, and remembers the choices', async ({
   page
 }) => {
@@ -585,6 +678,89 @@ for (const scheme of ['light', 'dark'] as const) {
       await expect(sheet).toBeHidden();
       await expect.poll(() => longestRow(page)).toBeLessThan(longest);
       await shot(page, `reader-larger-${scheme}`);
+
+      await page.evaluate(
+        (text) => (location.hash = `#text=${encodeURIComponent(text)}`),
+        HANDOFF
+      );
+      await expect(paragraphs(page)).toHaveCount(2);
+      await laidOut(page);
+      await shot(page, `reader-handoff-${scheme}`);
+
+      await page.setViewportSize({ width: 667, height: 320 });
+      await openSettings(page);
+      await shot(page, `reader-settings-landscape-${scheme}`);
+    });
+
+    test(`word colors reach AA on the background in ${scheme}`, async ({
+      page
+    }) => {
+      await openText(page, 'chapter.txt', CHAPTER);
+      await laidOut(page);
+      const colors = await article(page)
+        .locator('[data-role]')
+        .evaluateAll((tokens) => [
+          ...new Map(
+            tokens.map((token) => [
+              token.getAttribute('data-role'),
+              getComputedStyle(token).color
+            ])
+          )
+        ]);
+      expect(colors.length).toBeGreaterThanOrEqual(8);
+      const background = await page.evaluate(
+        () => getComputedStyle(document.body).backgroundColor
+      );
+      const ratios = await contrastOver(
+        page,
+        colors.map(([, color]) => [[background, color], [background]] as const)
+      );
+      colors.forEach(([role], at) =>
+        expect(ratios[at], `${role} contrast`).toBeGreaterThanOrEqual(4.5)
+      );
+    });
+
+    test(`the selected setting stands out from the others in ${scheme}`, async ({
+      page
+    }) => {
+      await openText(page, 'rain.txt', SHORT);
+      const sheet = await openSettings(page);
+      const groups = await sheet
+        .locator('[data-slot="toggle-group"]')
+        .evaluateAll((elements) =>
+          elements.map((group) => {
+            const surface = getComputedStyle(
+              group.closest('[data-slot="sheet-content"]')!
+            ).backgroundColor;
+            const fill = (state: string) =>
+              getComputedStyle(group.querySelector(`[data-state="${state}"]`)!)
+                .backgroundColor;
+            const text = getComputedStyle(
+              group.querySelector('[data-state="on"]')!
+            ).color;
+            return { surface, on: fill('on'), off: fill('off'), text };
+          })
+        );
+      expect(groups).toHaveLength(4);
+      const ratios = await contrastOver(
+        page,
+        groups.flatMap(({ surface, on, off, text }) => [
+          [
+            [surface, on],
+            [surface, off]
+          ] as const,
+          [
+            [surface, on, text],
+            [surface, on]
+          ] as const
+        ])
+      );
+      groups.forEach((_, at) => {
+        expect(ratios[2 * at], `group ${at} fill`).toBeGreaterThanOrEqual(3);
+        expect(ratios[2 * at + 1], `group ${at} text`).toBeGreaterThanOrEqual(
+          4.5
+        );
+      });
     });
   });
 }

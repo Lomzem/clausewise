@@ -39,110 +39,112 @@
     {/snippet}
   </Sheet.Trigger>
   <Sheet.Content side="bottom">
-    <Sheet.Header>
-      <Sheet.Title>Text settings</Sheet.Title>
-    </Sheet.Header>
-    <div class="grid gap-3 px-4 pb-6">
-      <div class="flex items-center justify-between gap-4">
-        <span id="{id}-size">Text size</span>
-        <div role="group" aria-labelledby="{id}-size" class="flex gap-2">
-          <Button
-            variant="outline"
-            size="icon-lg"
-            aria-label="Smaller text"
-            disabled={settings.size === textSizes[0]}
-            onclick={() => set({ size: stepSize(settings.size, -1) })}
-          >
-            <AArrowDownIcon />
-          </Button>
-          <Button
-            variant="outline"
-            size="icon-lg"
-            aria-label="Larger text"
-            disabled={settings.size === textSizes.at(-1)}
-            onclick={() => set({ size: stepSize(settings.size, 1) })}
-          >
-            <AArrowUpIcon />
-          </Button>
+    <div class="flex max-h-dvh flex-col gap-4 overflow-y-auto">
+      <Sheet.Header>
+        <Sheet.Title>Text settings</Sheet.Title>
+      </Sheet.Header>
+      <div class="grid gap-3 px-4 pb-6">
+        <div class="flex items-center justify-between gap-4">
+          <span id="{id}-size">Text size</span>
+          <div role="group" aria-labelledby="{id}-size" class="flex gap-2">
+            <Button
+              variant="outline"
+              size="icon-lg"
+              aria-label="Smaller text"
+              disabled={settings.size === textSizes[0]}
+              onclick={() => set({ size: stepSize(settings.size, -1) })}
+            >
+              <AArrowDownIcon />
+            </Button>
+            <Button
+              variant="outline"
+              size="icon-lg"
+              aria-label="Larger text"
+              disabled={settings.size === textSizes.at(-1)}
+              onclick={() => set({ size: stepSize(settings.size, 1) })}
+            >
+              <AArrowUpIcon />
+            </Button>
+          </div>
         </div>
-      </div>
-      <div class="flex items-center justify-between gap-4">
-        <span id="{id}-spacing">Line spacing</span>
-        <ToggleGroup.Root
-          type="single"
-          variant="outline"
-          size="lg"
-          aria-labelledby="{id}-spacing"
-          bind:value={
-            () => settings.spacing,
-            (value) => {
-              const spacing = member(lineSpacings, value);
-              if (spacing) set({ spacing });
+        <div class="flex items-center justify-between gap-4">
+          <span id="{id}-spacing">Line spacing</span>
+          <ToggleGroup.Root
+            type="single"
+            variant="outline"
+            size="lg"
+            aria-labelledby="{id}-spacing"
+            bind:value={
+              () => settings.spacing,
+              (value) => {
+                const spacing = member(lineSpacings, value);
+                if (spacing) set({ spacing });
+              }
             }
-          }
-        >
-          <ToggleGroup.Item value="tight">Tight</ToggleGroup.Item>
-          <ToggleGroup.Item value="normal">Normal</ToggleGroup.Item>
-          <ToggleGroup.Item value="loose">Loose</ToggleGroup.Item>
-        </ToggleGroup.Root>
-      </div>
-      <div class="flex items-center justify-between gap-4">
-        <span id="{id}-width">Column width</span>
-        <ToggleGroup.Root
-          type="single"
-          variant="outline"
-          size="lg"
-          aria-labelledby="{id}-width"
-          bind:value={
-            () => settings.width,
-            (value) => {
-              const width = member(columnWidths, value);
-              if (width) set({ width });
+          >
+            <ToggleGroup.Item value="tight">Tight</ToggleGroup.Item>
+            <ToggleGroup.Item value="normal">Normal</ToggleGroup.Item>
+            <ToggleGroup.Item value="loose">Loose</ToggleGroup.Item>
+          </ToggleGroup.Root>
+        </div>
+        <div class="flex items-center justify-between gap-4">
+          <span id="{id}-width">Column width</span>
+          <ToggleGroup.Root
+            type="single"
+            variant="outline"
+            size="lg"
+            aria-labelledby="{id}-width"
+            bind:value={
+              () => settings.width,
+              (value) => {
+                const width = member(columnWidths, value);
+                if (width) set({ width });
+              }
             }
-          }
-        >
-          <ToggleGroup.Item value="narrow">Narrow</ToggleGroup.Item>
-          <ToggleGroup.Item value="medium">Medium</ToggleGroup.Item>
-          <ToggleGroup.Item value="wide">Wide</ToggleGroup.Item>
-        </ToggleGroup.Root>
-      </div>
-      <div class="flex items-center justify-between gap-4">
-        <span id="{id}-font">Font</span>
-        <ToggleGroup.Root
-          type="single"
-          variant="outline"
-          size="lg"
-          aria-labelledby="{id}-font"
-          bind:value={
-            () => settings.font,
-            (value) => {
-              const font = member(fonts, value);
-              if (font) set({ font });
+          >
+            <ToggleGroup.Item value="narrow">Narrow</ToggleGroup.Item>
+            <ToggleGroup.Item value="medium">Medium</ToggleGroup.Item>
+            <ToggleGroup.Item value="wide">Wide</ToggleGroup.Item>
+          </ToggleGroup.Root>
+        </div>
+        <div class="flex items-center justify-between gap-4">
+          <span id="{id}-font">Font</span>
+          <ToggleGroup.Root
+            type="single"
+            variant="outline"
+            size="lg"
+            aria-labelledby="{id}-font"
+            bind:value={
+              () => settings.font,
+              (value) => {
+                const font = member(fonts, value);
+                if (font) set({ font });
+              }
             }
-          }
-        >
-          <ToggleGroup.Item value="sans">Sans</ToggleGroup.Item>
-          <ToggleGroup.Item value="serif">Serif</ToggleGroup.Item>
-        </ToggleGroup.Root>
-      </div>
-      <div class="flex items-center justify-between gap-4">
-        <span id="{id}-colors">Word colors</span>
-        <ToggleGroup.Root
-          type="single"
-          variant="outline"
-          size="lg"
-          aria-labelledby="{id}-colors"
-          bind:value={
-            () => (settings.colors ? 'on' : 'off'),
-            (value) => {
-              const colors = member(colorChoices, value);
-              if (colors) set({ colors: colors === 'on' });
+          >
+            <ToggleGroup.Item value="sans">Sans</ToggleGroup.Item>
+            <ToggleGroup.Item value="serif">Serif</ToggleGroup.Item>
+          </ToggleGroup.Root>
+        </div>
+        <div class="flex items-center justify-between gap-4">
+          <span id="{id}-colors">Word colors</span>
+          <ToggleGroup.Root
+            type="single"
+            variant="outline"
+            size="lg"
+            aria-labelledby="{id}-colors"
+            bind:value={
+              () => (settings.colors ? 'on' : 'off'),
+              (value) => {
+                const colors = member(colorChoices, value);
+                if (colors) set({ colors: colors === 'on' });
+              }
             }
-          }
-        >
-          <ToggleGroup.Item value="on">On</ToggleGroup.Item>
-          <ToggleGroup.Item value="off">Off</ToggleGroup.Item>
-        </ToggleGroup.Root>
+          >
+            <ToggleGroup.Item value="on">On</ToggleGroup.Item>
+            <ToggleGroup.Item value="off">Off</ToggleGroup.Item>
+          </ToggleGroup.Root>
+        </div>
       </div>
     </div>
   </Sheet.Content>
