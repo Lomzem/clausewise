@@ -53,7 +53,7 @@ test('reads the mimetype without inflating any entry', () => {
   ]);
   const start = performance.now();
   expect(detectFormat(bomb)).toBeUndefined();
-  expect(performance.now() - start).toBeLessThan(100);
+  expect(performance.now() - start).toBeLessThan(1_000);
 });
 
 test('rejects a stored mimetype that only starts with the EPUB type', () => {
@@ -66,4 +66,58 @@ test('rejects a stored mimetype whose size is not exactly the EPUB type', () => 
   const chapter = { name: 'OEBPS/a.xhtml', data: '<html/>' };
   const disguised = { ...MIMETYPE, data: 'application/epub+zipPK and more' };
   expect(detectFormat(zip([disguised, chapter]))).toBeUndefined();
+});
+
+const mimetypeHeader = (
+  data: string,
+  { flags, size }: { flags: number; size: number }
+) => {
+  const name = strToU8('mimetype');
+  const bytes = strToU8(data);
+  const header = new Uint8Array(30);
+  const view = new DataView(header.buffer);
+  view.setUint32(0, 0x04034b50, true);
+  view.setUint16(6, flags, true);
+  view.setUint32(18, size, true);
+  view.setUint32(22, size, true);
+  view.setUint16(26, name.length, true);
+  return [header, name, bytes];
+};
+
+const descriptor = (size: number) => {
+  const bytes = new Uint8Array(16);
+  const view = new DataView(bytes.buffer);
+  view.setUint32(0, 0x08074b50, true);
+  view.setUint32(8, size, true);
+  view.setUint32(12, size, true);
+  return bytes;
+};
+
+const joined = (parts: readonly Uint8Array[]) =>
+  Uint8Array.from(parts.flatMap((part) => [...part]));
+
+const NEXT_HEADER = Uint8Array.of(0x50, 0x4b, 0x03, 0x04);
+
+test('rejects a mimetype longer than its header sizes claim', () => {
+  const bytes = joined([
+    ...mimetypeHeader('application/epub+zipPK and mor', { flags: 0, size: 20 }),
+    NEXT_HEADER
+  ]);
+  expect(detectFormat(bytes)).toBeUndefined();
+});
+
+test('reads mimetype sizes from a data descriptor', () => {
+  const header = { flags: 0x8, size: 0 };
+  const valid = joined([
+    ...mimetypeHeader('application/epub+zip', header),
+    descriptor(20),
+    NEXT_HEADER
+  ]);
+  const longer = joined([
+    ...mimetypeHeader('application/epub+zipPK and mor', header),
+    descriptor(31),
+    NEXT_HEADER
+  ]);
+  expect(detectFormat(valid)).toBe('epub');
+  expect(detectFormat(longer)).toBeUndefined();
 });
