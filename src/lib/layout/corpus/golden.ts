@@ -490,6 +490,16 @@ at noon.
 `
   },
   {
+    id: 'appositive-with-and-before-a-predicate',
+    tier: 'must',
+    text: 'My sister, a doctor and a nurse, moved.',
+    expected: layout`
+My sister,
+  a doctor and a nurse,
+moved.
+`
+  },
+  {
     id: 'appositive',
     tier: 'must',
     text: 'My brother, a doctor in Boston, visits every summer.',

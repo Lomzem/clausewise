@@ -486,10 +486,19 @@ export const analyzeSentence = (tokens: Tokens): SentenceAnalysis => {
     return next.role === 'preposition' || hasVerb(end + 1, phraseEnd(end + 1));
   };
 
+  const appositiveBeforePredicate = (comma: number): boolean => {
+    const end = phraseEnd(comma + 1);
+    return (
+      tokens[end]?.text === ',' &&
+      hasVerb(end + 1, phraseEnd(end + 1)) &&
+      appositiveFollows(comma)
+    );
+  };
+
   const handlePunctuation = (at: number): void => {
     const text = tokens[at]!.text;
     if (text === ',') {
-      if (listItemFollows(at)) return;
+      if (listItemFollows(at) && !appositiveBeforePredicate(at)) return;
       if (!opensNestedPhrase(at) && closeAtComma(at)) resume = true;
       else if (
         top().lastVerb !== undefined &&
