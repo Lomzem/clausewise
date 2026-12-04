@@ -63,10 +63,22 @@ export const subjectEnd = (
   return at > headStart ? at : undefined;
 };
 
+export const relativePronouns: ReadonlySet<string> = new Set([
+  'who',
+  'whom',
+  'whose',
+  'which',
+  'that'
+]);
+
 export const startsClause = (tokens: Tokens, index: number): boolean => {
   let at = subjectEnd(tokens, index);
   if (at === undefined) return false;
   while (tokens[at]?.role === 'adverb' || tokens[at]?.role === 'negation')
     at += 1;
-  return tokens[at]?.role === 'verb';
+  const next = tokens[at];
+  return (
+    next !== undefined &&
+    (next.role === 'verb' || relativePronouns.has(next.lower))
+  );
 };

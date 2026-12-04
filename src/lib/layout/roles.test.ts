@@ -64,6 +64,15 @@ describe('roles', () => {
     );
   });
 
+  it.each<readonly [string, Role]>([
+    ['The book that I borrowed was excellent.', 'pronoun'],
+    ['She said that the train was late.', 'conjunction'],
+    ['I want that blue coat.', 'determiner'],
+    ['That is what I meant.', 'pronoun']
+  ])('reads "that" in %p as %p', (text, role) => {
+    expect(roleOf(text, 'that') ?? roleOf(text, 'That')).toBe(role);
+  });
+
   it('agrees with the hand-tagged role set on at least 95% of tokens', () => {
     const pairs = roleGold.flatMap((entry) => {
       const expected = parseTagged(entry.tagged);

@@ -74,3 +74,5 @@ export const indefinitePronouns = words(`
 `);
 
 export const timeAdverbs = words(`today yesterday tomorrow tonight`);
+
+export const articles = words(`a an the`);

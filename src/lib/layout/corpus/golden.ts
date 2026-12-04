@@ -47,7 +47,7 @@ Then rest.
   },
   {
     id: 'question-with-relative-clause',
-    tier: 'tracked',
+    tier: 'must',
     text: 'Who is at the door? Is it the man who called yesterday?',
     expected: layout`
 Who is at the door?
@@ -177,7 +177,7 @@ Call me
   },
   {
     id: 'relative-who-center-embedded',
-    tier: 'tracked',
+    tier: 'must',
     text: 'The man who lives next door is a doctor.',
     expected: layout`
 The man
@@ -187,7 +187,7 @@ is a doctor.
   },
   {
     id: 'relative-which-nonrestrictive',
-    tier: 'tracked',
+    tier: 'must',
     text: 'My car, which is very old, still runs well.',
     expected: layout`
 My car,
@@ -197,7 +197,7 @@ still runs well.
   },
   {
     id: 'relative-whose',
-    tier: 'tracked',
+    tier: 'must',
     text: 'I met a writer whose books sell well.',
     expected: layout`
 I met a writer
@@ -206,7 +206,7 @@ I met a writer
   },
   {
     id: 'relative-whom-after-preposition',
-    tier: 'tracked',
+    tier: 'must',
     text: 'This is the friend with whom I traveled.',
     expected: layout`
 This is the friend
@@ -215,7 +215,7 @@ This is the friend
   },
   {
     id: 'that-as-relative-pronoun',
-    tier: 'tracked',
+    tier: 'must',
     text: 'The book that I borrowed was excellent.',
     expected: layout`
 The book
@@ -225,7 +225,7 @@ was excellent.
   },
   {
     id: 'that-as-complementizer',
-    tier: 'tracked',
+    tier: 'must',
     text: 'She said that the train was late.',
     expected: layout`
 She said that the train was late.
@@ -233,7 +233,7 @@ She said that the train was late.
   },
   {
     id: 'that-as-determiner',
-    tier: 'tracked',
+    tier: 'must',
     text: 'I want that blue coat.',
     expected: layout`
 I want that blue coat.
@@ -241,7 +241,7 @@ I want that blue coat.
   },
   {
     id: 'that-as-demonstrative-pronoun',
-    tier: 'tracked',
+    tier: 'must',
     text: 'That is what I meant.',
     expected: layout`
 That is what I meant.
@@ -249,7 +249,7 @@ That is what I meant.
   },
   {
     id: 'that-complementizer-then-relative',
-    tier: 'tracked',
+    tier: 'must',
     text: 'He knew that the house that his father built was safe.',
     expected: layout`
 He knew that the house
@@ -289,7 +289,7 @@ ate the malt.
   },
   {
     id: 'center-embedded-object-relative',
-    tier: 'tracked',
+    tier: 'must',
     text: 'The senator who the reporter criticized resigned.',
     expected: layout`
 The senator
@@ -469,7 +469,7 @@ Read the guide at https://example.com/docs?id=1
   },
   {
     id: 'unicode-names',
-    tier: 'tracked',
+    tier: 'must',
     text: 'Zoë and José visited Kraków, which was beautiful.',
     expected: layout`
 Zoë and José visited Kraków,
@@ -497,6 +497,18 @@ This is the dog
     that killed the rat
       that ate the malt
       that lay in the house.
+`
+  },
+  {
+    id: 'depth-caps-at-three-in-a-relative-chain',
+    tier: 'must',
+    text: 'She owns the house that stands on the hill that overlooks the town that sits beside the river that floods every spring.',
+    expected: layout`
+She owns the house
+  that stands on the hill
+    that overlooks the town
+      that sits beside the river
+      that floods every spring.
 `
   },
   {

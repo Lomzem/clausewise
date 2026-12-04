@@ -4,7 +4,13 @@ import {
   startsVerbGroup,
   type Tokens
 } from './grammar.ts';
-import { conjunctions, nominativePronouns } from './lexicon.ts';
+import {
+  articles,
+  conjunctions,
+  contentNouns,
+  nominativePronouns,
+  relativeAntecedentPronouns
+} from './lexicon.ts';
 import { deeper, type Depth, type Role } from './types.ts';
 
 type FrameKind =
@@ -40,7 +46,11 @@ type Frame = {
   lastVerb: number | undefined;
 };
 
-type Opening = 'subordinate' | 'subordinateBeforeClause';
+type Opening =
+  | 'subordinate'
+  | 'subordinateBeforeClause'
+  | 'relative'
+  | 'relativeThat';
 
 type Marker = { readonly phrase: readonly string[]; readonly opening: Opening };
 
@@ -55,8 +65,52 @@ const markers: readonly Marker[] = [
     'subordinate',
     'although, because, when, if, while, unless, whereas, so that, even though'
   ),
-  ...phrases('subordinateBeforeClause', 'since, after, before, until')
+  ...phrases('subordinateBeforeClause', 'since, after, before, until'),
+  ...phrases('relative', 'who, whom, whose, which'),
+  ...phrases('relativeThat', 'that')
 ];
+
+type ThatReading = 'relative' | 'complementizer' | 'determiner' | 'pronoun';
+
+const thatRoles: Record<ThatReading, Role> = {
+  relative: 'pronoun',
+  complementizer: 'conjunction',
+  determiner: 'determiner',
+  pronoun: 'pronoun'
+};
+
+const readThat = (tokens: Tokens, at: number): ThatReading => {
+  const previous = tokens[at - 1];
+  const next = tokens[at + 1];
+  if (!next || next.kind === 'punctuation') return 'pronoun';
+  const clauseFollows = startsClause(tokens, at + 1);
+  const antecedent =
+    previous !== undefined &&
+    (previous.role === 'noun' ||
+      relativeAntecedentPronouns.has(previous.lower)) &&
+    !contentNouns.has(previous.lower);
+  if (
+    antecedent &&
+    (clauseFollows ||
+      next.role === 'verb' ||
+      next.role === 'adverb' ||
+      next.role === 'negation')
+  )
+    return 'relative';
+  if (
+    clauseFollows ||
+    next.role === 'determiner' ||
+    nominativePronouns.has(next.lower)
+  )
+    return 'complementizer';
+  if (
+    next.role === 'verb' ||
+    next.role === 'adverb' ||
+    next.role === 'negation'
+  )
+    return 'pronoun';
+  return 'determiner';
+};
 
 const markersByFirstWord = new Map<string, readonly Marker[]>();
 for (const marker of [...markers].sort(
@@ -175,10 +229,44 @@ export const analyzeSentence = (tokens: Tokens): SentenceAnalysis => {
     return true;
   };
 
+  const relativeStart = (at: number): number | undefined => {
+    const previous = tokens[at - 1];
+    if (!previous || fronted(at)) return undefined;
+    if (
+      previous.text === ',' ||
+      previous.role === 'noun' ||
+      previous.role === 'pronoun'
+    )
+      return at;
+    const beforePreposition = tokens[at - 2];
+    if (
+      previous.role === 'preposition' &&
+      beforePreposition !== undefined &&
+      (beforePreposition.text === ',' ||
+        beforePreposition.role === 'noun' ||
+        beforePreposition.role === 'pronoun')
+    )
+      return at - 1;
+    return undefined;
+  };
+
+  const openRelative = (at: number, start: number | undefined): boolean => {
+    if (start === undefined) return false;
+    roles[at] = 'pronoun';
+    push('relative', start, deeper(top().depth));
+    return true;
+  };
+
   const openings: Record<Opening, (at: number, length: number) => boolean> = {
     subordinate: openSubordinate,
     subordinateBeforeClause: (at, length) =>
-      startsClause(tokens, at + length) && openSubordinate(at, length)
+      startsClause(tokens, at + length) && openSubordinate(at, length),
+    relative: (at) => openRelative(at, relativeStart(at)),
+    relativeThat: (at) => {
+      const reading = readThat(tokens, at);
+      roles[at] = thatRoles[reading];
+      return reading === 'relative' && openRelative(at, at);
+    }
   };
 
   const matchMarker = (at: number): Marker | undefined =>
@@ -204,9 +292,9 @@ export const analyzeSentence = (tokens: Tokens): SentenceAnalysis => {
       handlePunctuation(at);
       continue;
     }
-    const previous = tokens[at - 1];
-    const marker =
-      previous?.role === 'determiner' ? undefined : matchMarker(at);
+    const marker = articles.has(tokens[at - 1]?.lower ?? '')
+      ? undefined
+      : matchMarker(at);
     if (marker && openings[marker.opening](at, marker.phrase.length)) {
       at += marker.phrase.length - 1;
       continue;
