@@ -4,6 +4,7 @@ import { byRecent, type Entry } from './library';
 
 const entry = (key: string, opened: number): Entry => ({
   key: key as DocKey,
+  id: key,
   title: key,
   kind: 'text',
   added: 0,

@@ -6,7 +6,13 @@ afterEach(() => jest.useRealTimers());
 
 const recorder = () => {
   const saved: Anchor[] = [];
-  return { saved, saver: anchorSaver((anchor) => saved.push(anchor), 500) };
+  return {
+    saved,
+    saver: anchorSaver((anchor) => {
+      saved.push(anchor);
+      return Promise.resolve(true);
+    }, 500)
+  };
 };
 
 test('scrolling saves at most once per wait, with the latest anchor', () => {
@@ -42,6 +48,28 @@ test('an unchanged anchor is not saved again', () => {
   saver.note({ index: 4, offset: 9 });
   saver.flush();
   expect(saved).toEqual([{ index: 4, offset: 9 }]);
+});
+
+test('an anchor whose save failed is saved again', async () => {
+  const saved: Anchor[] = [];
+  let commits = false;
+  const saver = anchorSaver((anchor) => {
+    saved.push(anchor);
+    return Promise.resolve(commits);
+  }, 500);
+  saver.note({ index: 4, offset: 9 });
+  saver.flush();
+  await Promise.resolve();
+  commits = true;
+  saver.note({ index: 4, offset: 9 });
+  saver.flush();
+  await Promise.resolve();
+  saver.note({ index: 4, offset: 9 });
+  saver.flush();
+  expect(saved).toEqual([
+    { index: 4, offset: 9 },
+    { index: 4, offset: 9 }
+  ]);
 });
 
 test('a stored anchor needs two whole, non-negative counts', () => {

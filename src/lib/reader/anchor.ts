@@ -9,8 +9,15 @@ export const parseAnchor = (raw: unknown): Anchor | undefined => {
   return isCount(index) && isCount(offset) ? { index, offset } : undefined;
 };
 
-export const anchorSaver = (save: (anchor: Anchor) => void, wait: number) => {
-  let last: Anchor | undefined;
+const same = (first: Anchor, second: Anchor | undefined) =>
+  first.index === second?.index && first.offset === second.offset;
+
+export const anchorSaver = (
+  save: (anchor: Anchor) => Promise<boolean>,
+  wait: number
+) => {
+  let committed: Anchor | undefined;
+  let saving: Anchor | undefined;
   let pending: Anchor | undefined;
   let timer: ReturnType<typeof setTimeout> | undefined;
 
@@ -19,13 +26,12 @@ export const anchorSaver = (save: (anchor: Anchor) => void, wait: number) => {
     timer = undefined;
     const next = pending;
     pending = undefined;
-    if (
-      next === undefined ||
-      (next.index === last?.index && next.offset === last.offset)
-    )
-      return;
-    last = next;
-    save(next);
+    if (next === undefined || same(next, saving ?? committed)) return;
+    saving = next;
+    void save(next).then((ok) => {
+      if (saving === next) saving = undefined;
+      if (ok) committed = next;
+    });
   };
 
   const note = ({ index, offset }: Anchor) => {

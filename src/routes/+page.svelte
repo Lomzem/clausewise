@@ -1,7 +1,7 @@
 <script lang="ts">
   import ChevronRightIcon from '@lucide/svelte/icons/chevron-right';
   import type { Effect } from 'effect';
-  import { onMount } from 'svelte';
+  import { onMount, tick } from 'svelte';
   import { toast } from 'svelte-sonner';
   import { replaceState } from '$app/navigation';
   import { resolve } from '$app/paths';
@@ -16,6 +16,7 @@
   import type {
     Entry as Listing,
     LibraryError,
+    Removed,
     Saved
   } from '#lib/library/library.js';
   import type { Anchor } from '#lib/reader/anchor.js';
@@ -34,6 +35,8 @@
 
   const UNOPENABLE = "This couldn't be opened.";
   const UNREMOVABLE = "This couldn't be removed.";
+  const UNRESTORABLE = "This couldn't be restored.";
+  const TOAST_MS = 5000;
   const ACCEPTED_FILES =
     '.pdf,application/pdf,.epub,application/epub+zip,.txt,text/plain';
 
@@ -46,6 +49,8 @@
   let fileInput = $state<HTMLInputElement | null>(null);
   let textArea = $state<HTMLTextAreaElement | null>(null);
   let linkInput = $state<HTMLInputElement | null>(null);
+  let pasteButton = $state<HTMLButtonElement | null>(null);
+  let savedList = $state<HTMLUListElement | null>(null);
   let attempt = $state(0);
 
   const pendingTitle = (source: Source) => {
@@ -146,29 +151,72 @@
     void refreshList();
   };
 
-  const savePlace = (key: DocKey) => (place: Anchor) =>
-    void fromLibrary((library) => library.savePlace(key, place));
+  const savePlace =
+    ({ key, id }: Listing) =>
+    async (place: Anchor) =>
+      (await fromLibrary((library) => library.savePlace(key, id, place))) !==
+      undefined;
 
-  const remove = async (key: DocKey) => {
+  const focusHome = async () => {
+    await tick();
+    (savedList?.querySelector('button') ?? pasteButton)?.focus();
+  };
+
+  const focusInToast = () =>
+    document.activeElement === document.body ||
+    document.activeElement?.closest('[data-sonner-toaster]') != null;
+
+  const focusToastAction = async () => {
+    for (let frame = 0; frame < 10; frame += 1) {
+      await new Promise(requestAnimationFrame);
+      const action = document.querySelector<HTMLElement>(
+        '[data-sonner-toast][data-front="true"] [data-button]'
+      );
+      if (action !== null) return action.focus();
+    }
+  };
+
+  const offerRestore = (
+    show: typeof toast.error,
+    message: string,
+    label: string,
+    removed: Removed,
+    byKeyboard: boolean
+  ) => {
+    show(message, {
+      duration: TOAST_MS,
+      action: { label, onClick: () => void undo(removed, byKeyboard) },
+      onAutoClose: () => {
+        if (byKeyboard && focusInToast()) void focusHome();
+      }
+    });
+    if (byKeyboard) void focusToastAction();
+  };
+
+  const undo = async (removed: Removed, byKeyboard: boolean) => {
+    const restored = await fromLibrary((library) => library.restore(removed));
+    if (restored === undefined)
+      return offerRestore(
+        toast.error,
+        UNRESTORABLE,
+        'Retry',
+        removed,
+        byKeyboard
+      );
+    await refreshList();
+    if (byKeyboard) await focusHome();
+  };
+
+  const remove = async (key: DocKey, byKeyboard: boolean) => {
     listed = listed.filter((other) => other.key !== key);
     attempt++;
     view = { kind: 'form' };
     const removed = await fromLibrary((library) => library.remove(key));
-    if (removed === undefined) {
-      toast.error(UNREMOVABLE);
-      await refreshList();
-      return;
-    }
-    toast('Removed', {
-      duration: 5000,
-      action: {
-        label: 'Undo',
-        onClick: async () => {
-          await fromLibrary((library) => library.restore(removed));
-          await refreshList();
-        }
-      }
-    });
+    if (removed?.saved !== undefined)
+      return offerRestore(toast, 'Removed', 'Undo', removed, byKeyboard);
+    if (removed === undefined) toast.error(UNREMOVABLE);
+    await refreshList();
+    if (byKeyboard) await focusHome();
   };
 
   const choose = (next: Entry) => {
@@ -211,6 +259,7 @@
   <main class="mx-auto flex min-h-svh max-w-prose flex-col gap-4 p-6">
     <div class="flex flex-col gap-2">
       <Button
+        bind:ref={pasteButton}
         variant="outline"
         size="lg"
         aria-expanded={entry === 'text'}
@@ -278,7 +327,7 @@
     {/if}
 
     {#if listed.length > 0}
-      <ul class="flex flex-col border-t pt-2">
+      <ul bind:this={savedList} class="flex flex-col border-t pt-2">
         {#each listed as listing (listing.key)}
           <li class="grid">
             <Button variant="ghost" size="lg" onclick={() => reopen(listing)}
@@ -297,8 +346,9 @@
       doc={view.kind === 'reading' ? view.doc : undefined}
       start={opened?.place}
       onclose={close}
-      onplace={opened && savePlace(opened.entry.key)}
-      onremove={opened && (() => void remove(opened.entry.key))}
+      onplace={opened && savePlace(opened.entry)}
+      onremove={opened &&
+        ((byKeyboard) => void remove(opened.entry.key, byKeyboard))}
     />
   {/key}
 {/if}

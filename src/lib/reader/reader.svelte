@@ -26,8 +26,8 @@
     doc: Doc | undefined;
     start?: Anchor | undefined;
     onclose: () => void;
-    onplace?: ((anchor: Anchor) => void) | undefined;
-    onremove?: (() => void) | undefined;
+    onplace?: ((anchor: Anchor) => Promise<boolean>) | undefined;
+    onremove?: ((byKeyboard: boolean) => void) | undefined;
   } = $props();
 
   let settings = $state(loadSettings());
@@ -203,7 +203,10 @@
     place = capture();
   };
 
-  const saver = anchorSaver((anchor) => onplace?.(anchor), 500);
+  const saver = anchorSaver(
+    (anchor) => onplace?.(anchor) ?? Promise.resolve(false),
+    500
+  );
 
   let remembering = 0;
 
@@ -337,7 +340,7 @@
           variant="ghost"
           size="icon-lg"
           aria-label="Remove"
-          onclick={() => leave(() => onremove?.())}
+          onclick={(event) => leave(() => onremove?.(event.detail === 0))}
         >
           <Trash2Icon />
         </Button>

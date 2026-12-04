@@ -3,6 +3,7 @@ import type { DocKey } from './key';
 
 export interface Entry {
   readonly key: DocKey;
+  readonly id: string;
   readonly title: string;
   readonly kind: Origin['kind'];
   readonly added: number;
@@ -17,17 +18,19 @@ const KINDS = [
 
 export const parseEntry = (raw: unknown): Entry | undefined => {
   if (typeof raw !== 'object' || raw === null) return undefined;
-  const { key, title, kind, added, opened } = raw as Partial<
+  const { key, id, title, kind, added, opened } = raw as Partial<
     Record<keyof Entry, unknown>
   >;
   const known = KINDS.find((option) => option === kind);
   return typeof key === 'string' &&
+    typeof id === 'string' &&
     typeof title === 'string' &&
     known !== undefined &&
     typeof added === 'number' &&
     typeof opened === 'number'
     ? {
         key: key as DocKey,
+        id,
         title,
         kind: known,
         added,

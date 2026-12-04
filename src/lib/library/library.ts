@@ -90,17 +90,22 @@ type Stores = {
   readonly aliases: IDBObjectStore;
 };
 
+const isStale = (cause: unknown) =>
+  cause instanceof DOMException && STALE_CONNECTION.has(cause.name);
+
 const failed = (database: IDBDatabase, cause: unknown) => {
-  if (cause instanceof DOMException && STALE_CONNECTION.has(cause.name))
-    forget(database);
+  if (isStale(cause)) forget(database);
   return Effect.fail(new LibraryRequestFailed({ cause }));
 };
+
+const lostConnection = (error: LibraryError) =>
+  error._tag === 'LibraryRequestFailed' && isStale(error.cause);
 
 const transaction = <A>(
   mode: IDBTransactionMode,
   work: (stores: Stores) => () => A
-): Effect.Effect<A, LibraryError> =>
-  Effect.flatMap(database, (opened) =>
+): Effect.Effect<A, LibraryError> => {
+  const once = Effect.flatMap(database, (opened) =>
     Effect.callback<A, LibraryRequestFailed>((resume) => {
       let run: IDBTransaction | undefined;
       try {
@@ -120,6 +125,8 @@ const transaction = <A>(
       }
     })
   );
+  return Effect.catchIf(once, lostConnection, () => once);
+};
 
 const readSaved = <A>(
   { entries, docs, places }: Stores,
@@ -157,17 +164,38 @@ const aliasTarget = (raw: unknown): DocKey | undefined =>
     ? (raw[ALIAS_TARGET] as DocKey)
     : undefined;
 
-const followAlias = <A>(
-  aliases: IDBObjectStore,
+const savedKey = <A>(
+  { entries, aliases }: Stores,
   key: DocKey,
   then: (target: DocKey) => () => A
 ) => {
   let read: (() => A) | undefined;
-  const alias = aliases.get(key);
-  alias.onsuccess = () => {
-    read = then(aliasTarget(alias.result) ?? key);
+  const exact = entries.getKey(key);
+  exact.onsuccess = () => {
+    if (exact.result !== undefined) {
+      read = then(key);
+      return;
+    }
+    const alias = aliases.get(key);
+    alias.onsuccess = () => {
+      read = then(aliasTarget(alias.result) ?? key);
+    };
   };
   return () => read?.();
+};
+
+const putAlias = (
+  { entries, aliases }: Stores,
+  from: DocKey,
+  key: DocKey,
+  replace: boolean
+) => {
+  const alias = aliases.getKey(from);
+  const entry = entries.getKey(from);
+  entry.onsuccess = () => {
+    if (entry.result === undefined && (replace || alias.result === undefined))
+      aliases.put({ from, key });
+  };
 };
 
 const touch = (entries: IDBObjectStore, saved: Saved, now: number): Saved => {
@@ -198,7 +226,7 @@ export const open = (
   now: number
 ): Effect.Effect<Saved | undefined, LibraryError> =>
   transaction('readwrite', (stores) =>
-    followAlias(stores.aliases, key, (target) =>
+    savedKey(stores, key, (target) =>
       readSaved(
         stores,
         target,
@@ -214,10 +242,11 @@ export const keep = (
   now: number
 ): Effect.Effect<Saved, LibraryError> =>
   transaction('readwrite', (stores) => {
-    if (requested !== key) stores.aliases.put({ from: requested, key });
+    if (requested !== key) putAlias(stores, requested, key, true);
     const fresh: Saved = {
       entry: {
         key,
+        id: crypto.randomUUID(),
         title: doc.title,
         kind: doc.origin.kind,
         added: now,
@@ -238,14 +267,18 @@ export const keep = (
 
 export const savePlace = (
   key: DocKey,
+  id: string,
   place: Anchor
-): Effect.Effect<void, LibraryError> =>
+): Effect.Effect<boolean, LibraryError> =>
   transaction('readwrite', ({ entries, places }) => {
+    let written = false;
     const entry = entries.get(key);
     entry.onsuccess = () => {
-      if (entry.result !== undefined) places.put(place, key);
+      if (parseEntry(entry.result)?.id !== id) return;
+      places.put(place, key);
+      written = true;
     };
-    return () => undefined;
+    return () => written;
   });
 
 export const remove = (key: DocKey): Effect.Effect<Removed, LibraryError> =>
@@ -264,15 +297,21 @@ export const remove = (key: DocKey): Effect.Effect<Removed, LibraryError> =>
 export const restore = ({
   saved,
   aliases
-}: Removed): Effect.Effect<void, LibraryError> =>
+}: Removed): Effect.Effect<boolean, LibraryError> =>
   transaction('readwrite', (stores) => {
-    if (saved === undefined) return () => undefined;
+    let restored = false;
+    if (saved === undefined) return () => restored;
     const { entry, doc, place } = saved;
-    stores.entries.put(entry);
-    stores.docs.put(doc, entry.key);
-    if (place !== undefined) stores.places.put(place, entry.key);
-    for (const from of aliases) stores.aliases.put({ from, key: entry.key });
-    return () => undefined;
+    const existing = stores.entries.getKey(entry.key);
+    existing.onsuccess = () => {
+      if (existing.result !== undefined) return;
+      stores.entries.put(entry);
+      stores.docs.put(doc, entry.key);
+      if (place !== undefined) stores.places.put(place, entry.key);
+      restored = true;
+    };
+    for (const from of aliases) putAlias(stores, from, entry.key, false);
+    return () => restored;
   });
 
 export const run = <A>(

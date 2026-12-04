@@ -28,6 +28,9 @@ const ARTICLE = readFileSync(
 );
 const ARTICLE_URL = 'https://en.wikipedia.org/wiki/Clause';
 const REDIRECTING_URL = 'https://en.m.wikipedia.org/wiki/Clause';
+const PHRASE_URL = 'https://en.wikipedia.org/wiki/Phrase';
+const TERM_URL = 'https://en.wikipedia.org/wiki/Term';
+const PHRASE = ARTICLE.replaceAll('Clause', 'Phrase');
 const WORKER = 'https://clausewise-fetch.lawjaylee1.workers.dev/';
 const CHOICES = ['Paste text', 'Open link', 'Choose file'];
 const NOTES = {
@@ -54,7 +57,9 @@ const close = (page: Page) =>
 
 const animationsDone = (page: Page) =>
   page.evaluate(() =>
-    Promise.all(document.getAnimations().map((animation) => animation.finished))
+    Promise.allSettled(
+      document.getAnimations().map((animation) => animation.finished)
+    )
   );
 
 const saveNotes = async (page: Page) => {
@@ -199,6 +204,29 @@ const routeArticle = (page: Page) =>
 const blockWorker = async (page: Page) => {
   await page.unroute(`${WORKER}**`);
   await page.route(`${WORKER}**`, (route) => route.abort('failed'));
+};
+
+const routeRedirects = async (
+  page: Page,
+  redirects: Record<string, readonly [final: string, html: string]>
+) => {
+  await page.route('https://en.wikipedia.org/**', (route) =>
+    route.abort('failed')
+  );
+  await page.route(`${WORKER}**`, (route) => {
+    const requested = new URL(route.request().url()).searchParams.get('url')!;
+    const [final, html] = redirects[requested]!;
+    return route.fulfill({
+      status: 200,
+      body: html,
+      headers: {
+        'Content-Type': 'text/html; charset=utf-8',
+        'Access-Control-Allow-Origin': '*',
+        'Access-Control-Expose-Headers': 'X-Final-URL',
+        'X-Final-URL': final
+      }
+    });
+  });
 };
 
 const removeOpenDocument = async (page: Page) => {
@@ -431,7 +459,7 @@ test('a place saved after another tab removed the document is dropped', async ({
   expect(await page.evaluate(() => scrollY)).toBe(0);
 });
 
-test('a lost database connection reconnects on the next save', async ({
+test('a lost database connection reconnects and keeps the first save after it', async ({
   page
 }) => {
   await page.addInitScript(() => {
@@ -456,9 +484,6 @@ test('a lost database connection reconnects on the next save', async ({
   });
 
   await page.evaluate(() => scrollBy(0, 2_000));
-  await nextFrames(page);
-  await page.waitForTimeout(700);
-  await page.evaluate(() => scrollBy(0, 1_000));
   await nextFrames(page);
   const place = await firstVisibleCharacter(page);
   await close(page);
@@ -532,6 +557,140 @@ test('without IndexedDB the app still imports and reads, and saves nothing', asy
   await close(page);
   await expect(page.getByRole('button', { name: 'Paste text' })).toBeVisible();
   expect(await visibleLines(page)).toEqual(CHOICES);
+});
+
+test('a saved document opens itself, not the copy its link once redirected to', async ({
+  page
+}) => {
+  await routeRedirects(page, {
+    [PHRASE_URL]: [ARTICLE_URL, ARTICLE],
+    [TERM_URL]: [PHRASE_URL, PHRASE]
+  });
+  const heading = article(page).getByRole('heading', { level: 1 });
+  await page.goto(`./#url=${encodeURIComponent(PHRASE_URL)}`);
+  await expect(heading).toHaveText('Clause');
+  await close(page);
+  await page.goto(`./#url=${encodeURIComponent(TERM_URL)}`);
+  await expect(heading).toHaveText('Phrase');
+  await close(page);
+  await expect(library(page)).toHaveText(['Phrase', 'Clause']);
+
+  await saved(page, 'Phrase').click();
+  await expect(heading).toHaveText('Phrase');
+});
+
+test('Undo keeps a copy that another tab saved after the remove', async ({
+  page,
+  context
+}) => {
+  await openChapterInMiddle(page);
+  await placeSaved(page);
+  const undo = await removeOpenDocument(page);
+  const other = await context.newPage();
+  await openText(other, 'chapter.txt', CHAPTER);
+  await close(other);
+
+  await undo.click();
+  await expect(saved(page, 'chapter')).toBeVisible();
+  await reopenChapter(page);
+  expect(await page.evaluate(() => scrollY)).toBe(0);
+});
+
+test('a reader opened before another tab imported the document again leaves the new place alone', async ({
+  page,
+  context
+}) => {
+  await openText(page, 'chapter.txt', CHAPTER);
+  await laidOut(page);
+  await settled(page);
+  const other = await context.newPage();
+  await other.goto('./');
+  await reopenChapter(other);
+  await removeOpenDocument(other);
+  await openText(other, 'chapter.txt', CHAPTER);
+  await close(other);
+
+  await scrollToMiddle(page);
+  await nextFrames(page);
+  await close(page);
+  await reopenChapter(page);
+  expect(await page.evaluate(() => scrollY)).toBe(0);
+});
+
+test('an Undo that fails says so, and Retry brings the document back', async ({
+  page
+}) => {
+  await page.addInitScript(() => {
+    const put = IDBObjectStore.prototype.put;
+    IDBObjectStore.prototype.put = function (...args) {
+      if ('failRestore' in window)
+        throw new DOMException('Forced failure.', 'QuotaExceededError');
+      return put.apply(this, args);
+    };
+  });
+  await openText(page, 'rain.txt', NOTES.rain);
+  const undo = await removeOpenDocument(page);
+  await page.evaluate(() => Object.assign(window, { failRestore: true }));
+  await undo.click();
+  const retry = page.getByRole('button', { name: 'Retry' });
+  await expect(retry).toBeVisible();
+  await animationsDone(page);
+  expect(await visibleLines(page)).toEqual([
+    ...CHOICES,
+    "This couldn't be restored.",
+    'Retry'
+  ]);
+  await expectVisibleTapTarget(retry);
+
+  await page.evaluate(() => Reflect.deleteProperty(window, 'failRestore'));
+  await retry.click();
+  await expect(saved(page, 'rain')).toBeVisible();
+  await page.reload();
+  await expect(saved(page, 'rain')).toBeVisible();
+});
+
+test('Remove after another tab removed the document closes the reader without Undo', async ({
+  page,
+  context
+}) => {
+  await openText(page, 'rain.txt', NOTES.rain);
+  const other = await context.newPage();
+  await other.goto('./');
+  await saved(other, 'rain').click();
+  await removeOpenDocument(other);
+
+  await page.getByRole('button', { name: 'Remove' }).click();
+  await expect(page.getByRole('button', { name: 'Paste text' })).toBeVisible();
+  await page.waitForTimeout(500);
+  await animationsDone(page);
+  expect(await visibleLines(page)).toEqual(CHOICES);
+});
+
+test('Remove from the keyboard moves focus to Undo, and Undo moves it to the restored document', async ({
+  page
+}) => {
+  await saveNotes(page);
+  await saved(page, 'rain').click();
+  await page.getByRole('button', { name: 'Remove' }).focus();
+  await page.keyboard.press('Enter');
+  const undo = page.getByRole('button', { name: 'Undo' });
+  await expect(undo).toBeFocused();
+
+  await page.keyboard.press('Enter');
+  await expect(library(page)).toHaveText(['rain', 'fire', 'letter']);
+  await expect(saved(page, 'rain')).toBeFocused();
+});
+
+test('when the Undo toast closes by itself, focus goes to the import controls', async ({
+  page
+}) => {
+  await openText(page, 'rain.txt', NOTES.rain);
+  await page.getByRole('button', { name: 'Remove' }).focus();
+  await page.keyboard.press('Enter');
+  const undo = page.getByRole('button', { name: 'Undo' });
+  await expect(undo).toBeFocused();
+  await expect(undo).toBeHidden({ timeout: 8_000 });
+  await expect(page.getByRole('button', { name: 'Paste text' })).toBeFocused();
 });
 
 for (const scheme of ['light', 'dark'] as const) {
