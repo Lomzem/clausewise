@@ -154,8 +154,8 @@
   const savePlace =
     ({ key, id }: Listing) =>
     async (place: Anchor) =>
-      (await fromLibrary((library) => library.savePlace(key, id, place))) !==
-      undefined;
+      (await fromLibrary((library) => library.savePlace(key, id, place))) ??
+      false;
 
   const focusHome = async () => {
     await tick();
