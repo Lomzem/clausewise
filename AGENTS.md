@@ -52,7 +52,8 @@ WebKit needs Ubuntu libraries. On any other host, run `bun run verify:container`
 
 - `BASE_PATH` sets `paths.base` through `scripts/base-path.ts`. CI builds and tests with `BASE_PATH=/clausewise`, the GitHub Pages path. Local builds default to the root. Use the same value for `build` and `test:e2e`.
 - `static/manifest.webmanifest` uses relative URLs so it works under any base path.
-- `format:check` runs oxfmt with `--threads 1`. Its default pool spins one thread per core (7.3 CPU-s against 0.6 CPU-s on a 12-core host) for no faster finish, and that starves svelte-check, the slowest fast-lane job.
+- `format:check` runs oxfmt with `--threads 1`. Its default pool spins one thread per core (7.3 CPU-s against 0.6 CPU-s on a 12-core host) for no faster finish, and that starves the other fast-lane jobs.
+- Type checks run on TypeScript 7 (`@typescript/native`, an npm alias of `typescript@7`): `svelte-check --tsgo`, and `check:sw` and `check:worker` call its `tsc` by path. TypeScript 6 (`typescript`) stays because ESLint and svelte2tsx need its JavaScript API. Both packages ship a `tsc` bin, so a bare `tsc` can resolve to either. On a 4-CPU GitHub runner, svelte-check on TypeScript 6 took 7.5 s of the fast lane; on TypeScript 7 it takes about 3.5 s with the same diagnostics.
 - `scripts/icons.ts` draws every PNG in `static/icons/`. Edit the script and run `bun run icons`; the PNGs are never hand-edited.
 - `worker/` type-checks with `worker/tsconfig.json` against `@cloudflare/workers-types`. The root `tsconfig.json` includes only its tests, so svelte-check also checks the code they import under Bun types. Keep `worker/src` on standard Fetch APIs so both pass.
 - Worker tests route `*.example` hosts to a local `Bun.serve` by replacing `globalThis.fetch`, and reject every other upstream. The production policy has no override; the only test parameter is the timeout of `handle`.
