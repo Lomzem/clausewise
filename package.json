@@ -17,7 +17,7 @@
     "preview": "vite preview",
     "prepare": "svelte-kit sync && lefthook install",
     "format": "oxfmt",
-    "format:check": "oxfmt --check",
+    "format:check": "oxfmt --check --threads 1",
     "lint": "eslint . --max-warnings 0",
     "check": "svelte-kit sync && bun run --parallel check:types check:sw",
     "check:types": "svelte-check --tsconfig ./tsconfig.json --fail-on-warnings",

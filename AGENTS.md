@@ -34,4 +34,5 @@ WebKit needs Ubuntu libraries. On any other host, run `bun run verify:container`
 
 - `BASE_PATH` sets `paths.base` through `scripts/base-path.ts`. CI builds and tests with `BASE_PATH=/clausewise`, the GitHub Pages path. Local builds default to the root. Use the same value for `build` and `test:e2e`.
 - `static/manifest.webmanifest` uses relative URLs so it works under any base path.
+- `format:check` runs oxfmt with `--threads 1`. Its default pool spins one thread per core (7.3 CPU-s against 0.6 CPU-s on a 12-core host) for no faster finish, and that starves svelte-check, the slowest fast-lane job.
 - `scripts/icons.ts` draws every PNG in `static/icons/`. Edit the script and run `bun run icons`; the PNGs are never hand-edited.
