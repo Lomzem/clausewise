@@ -70,9 +70,9 @@
     view = { kind: 'form' };
   };
 
-  const openFile = (event: Event & { currentTarget: HTMLInputElement }) => {
-    const [file] = event.currentTarget.files ?? [];
-    event.currentTarget.value = '';
+  const openChosenFile = (input: HTMLInputElement) => {
+    const [file] = input.files ?? [];
+    input.value = '';
     if (file !== undefined) void open({ kind: 'file', file });
   };
 
@@ -89,6 +89,7 @@
   });
 
   onMount(() => {
+    if (fileInput !== null) openChosenFile(fileInput);
     openHandoff();
     addEventListener('hashchange', openHandoff);
     return () => removeEventListener('hashchange', openHandoff);
@@ -123,7 +124,7 @@
         type="file"
         accept={ACCEPTED_FILES}
         aria-label="Choose file"
-        onchange={openFile}
+        onchange={(event) => openChosenFile(event.currentTarget)}
       />
     </div>
 

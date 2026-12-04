@@ -389,3 +389,29 @@ test('closing an import before its importer fails to load keeps the form clear',
   await expect(page.getByRole('alert')).toHaveCount(0);
   expect(await visibleLines(page)).toEqual([...CHOICES, 'Read text']);
 });
+
+test('a file chosen before the app finishes loading opens once it loads', async ({
+  page
+}) => {
+  let release = () => {};
+  const held = new Promise<void>((resolve) => (release = resolve));
+  await page.route('**/_app/immutable/**', async (route) => {
+    await held;
+    await route.continue();
+  });
+  await page.goto('./', { waitUntil: 'commit' });
+  await page.getByLabel('Choose file').setInputFiles({
+    name: 'early.txt',
+    mimeType: 'text/plain',
+    buffer: Buffer.from('Chosen before the app loaded.')
+  });
+  release();
+  await expect(article(page).getByRole('heading', { level: 1 })).toHaveText(
+    'early'
+  );
+  expect(await visibleLines(page)).toEqual([
+    'Close',
+    'early',
+    'Chosen before the app loaded.'
+  ]);
+});
