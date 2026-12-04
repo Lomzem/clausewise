@@ -112,6 +112,14 @@ Because of the rain, we stayed home.
 `
   },
   {
+    id: 'and-because-of-opens-no-clause',
+    tier: 'must',
+    text: 'I stayed home because of the rain, and because of the cold.',
+    expected: layout`
+I stayed home because of the rain, and because of the cold.
+`
+  },
+  {
     id: 'subordinate-fronted-although',
     tier: 'must',
     text: 'Although the road was icy, we drove to town.',

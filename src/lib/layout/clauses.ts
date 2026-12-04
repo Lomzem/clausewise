@@ -407,13 +407,16 @@ export const analyzeSentence = (tokens: Tokens): SentenceAnalysis => {
     }
   };
 
-  const opensClause = (at: number): boolean =>
-    markersAt(at).some(
+  const opensClause = (at: number): boolean => {
+    const opening = markersAt(at).find(
       (marker) =>
-        clauseOpenings.has(marker.opening) &&
-        (marker.opening !== 'subordinateBeforeClause' ||
-          startsClause(tokens, at + marker.phrase.length))
-    );
+        marker.opening === 'preposition' ||
+        (clauseOpenings.has(marker.opening) &&
+          (marker.opening !== 'subordinateBeforeClause' ||
+            startsClause(tokens, at + marker.phrase.length)))
+    )?.opening;
+    return opening !== undefined && opening !== 'preposition';
+  };
 
   const markersAt = (at: number): readonly Marker[] =>
     (markersByFirstWord.get(tokens[at]?.lower ?? '') ?? []).filter((marker) =>
