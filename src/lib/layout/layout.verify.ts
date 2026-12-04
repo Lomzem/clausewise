@@ -1,3 +1,4 @@
+import { fileURLToPath } from 'node:url';
 import { describe, expect, it } from 'bun:test';
 import fc from 'fast-check';
 import {
@@ -27,7 +28,7 @@ type SpeedRun = {
 const coldRun = (mode: 'layout' | 'tagger'): SpeedRun => {
   const run = Bun.spawnSync([
     process.execPath,
-    new URL('../../../scripts/layout-speed.ts', import.meta.url).pathname,
+    fileURLToPath(new URL('../../../scripts/layout-speed.ts', import.meta.url)),
     mode
   ]);
   if (!run.success) throw new Error(run.stderr.toString());
@@ -75,6 +76,18 @@ describe('layout engine, comprehensive lane', () => {
       expect(overlongLineWithManyWords(lines, maxChars)).toBe(false);
       expect(elapsed).toBeLessThan(500);
     }
+  });
+
+  it('wraps a 100,000-character run of punctuation in linear time', () => {
+    const text = '* '.repeat(50_000);
+    const started = performance.now();
+    const lines = layoutParagraph(text, { maxChars: 99_998 });
+    const elapsed = performance.now() - started;
+    console.info(
+      `${text.length} characters of punctuation: ${lines.length} lines in ${elapsed.toFixed(0)} ms`
+    );
+    expect(rebuild(lines)).toBe(normalize(text));
+    expect(elapsed).toBeLessThan(500);
   });
 
   it('lays out one 100,000-character list in linear time', () => {

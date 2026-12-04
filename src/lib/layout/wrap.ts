@@ -29,6 +29,13 @@ const prefixWidths = (tokens: Tokens, { start, end }: Span): number[] => {
   return widths;
 };
 
+const prefixWords = (tokens: Tokens, { start, end }: Span): number[] => {
+  const words = [0];
+  for (let index = start; index < end; index += 1)
+    words.push(words.at(-1)! + (tokens[index]!.kind === 'punctuation' ? 0 : 1));
+  return words;
+};
+
 export const wrapSpan = (
   tokens: Tokens,
   roles: readonly Role[],
@@ -41,12 +48,9 @@ export const wrapSpan = (
     widths[cut - start]! -
     widths[head - start]! -
     (head > start && tokens[head - 1]!.spaceAfter ? 1 : 0);
-  const headHasTwoWords = (head: number, cut: number): boolean => {
-    let words = 0;
-    for (let index = head; index < cut && words < 2; index += 1)
-      if (tokens[index]!.kind !== 'punctuation') words += 1;
-    return words >= 2;
-  };
+  const words = prefixWords(tokens, span);
+  const headHasTwoWords = (head: number, cut: number): boolean =>
+    words[cut - start]! - words[head - start]! >= 2;
   const continuation = deeper(span.depth);
   const rows: Span[] = [];
   let head = start;
