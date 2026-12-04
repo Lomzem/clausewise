@@ -22,6 +22,7 @@
   const paragraphs: HTMLElement[] = [];
   let header = $state<HTMLElement | null>(null);
   let column = $state<HTMLElement | null>(null);
+  let contentBox = $state<HTMLElement | null>(null);
   let probe = $state<HTMLElement | null>(null);
 
   const offsets = $derived.by(() => {
@@ -44,6 +45,9 @@
     return low;
   };
 
+  // WebKit measures a Range in time proportional to the length of its text node.
+  const textRuns = (text: string) => text.match(/[^]{1,1024}/g) ?? [];
+
   const readingLine = () => header?.getBoundingClientRect().bottom ?? 0;
 
   const viewport = (): Viewport => {
@@ -62,42 +66,73 @@
     readonly width: number;
   };
 
-  const characters = (paragraph: HTMLElement) => {
-    const found: (readonly [Node, number])[] = [];
+  type Characters = {
+    readonly nodes: readonly Node[];
+    readonly starts: readonly number[];
+    readonly offsets: Uint32Array;
+  };
+
+  const indexCharacters = (paragraph: HTMLElement): Characters => {
+    const nodes: Node[] = [];
+    const starts: number[] = [];
+    const offsets = new Uint32Array(paragraph.textContent?.length ?? 0);
+    let count = 0;
     const walker = document.createTreeWalker(paragraph, NodeFilter.SHOW_TEXT);
     for (
       let node = walker.nextNode();
       node !== null;
       node = walker.nextNode()
     ) {
+      nodes.push(node);
+      starts.push(count);
       const text = node.textContent ?? '';
       for (let at = 0; at < text.length; at += 1)
-        if (text[at]!.trim() !== '') found.push([node, at]);
+        if (text[at]!.trim() !== '') {
+          offsets[count] = at;
+          count += 1;
+        }
     }
-    return found;
+    return { nodes, starts, offsets: offsets.subarray(0, count) };
+  };
+
+  const indexes: (Characters | undefined)[] = [];
+
+  const characters = (index: number, paragraph: HTMLElement) => {
+    indexes[index] ??= indexCharacters(paragraph);
+    return indexes[index];
   };
 
   const characterBox = (
     paragraph: HTMLElement,
-    all: readonly (readonly [Node, number])[],
+    { nodes, starts, offsets }: Characters,
     offset: number
   ) => {
-    const character = all[Math.min(offset, all.length - 1)];
-    if (character === undefined) return paragraph.getBoundingClientRect();
+    if (offsets.length === 0) return paragraph.getBoundingClientRect();
+    const at = Math.min(offset, offsets.length - 1);
+    let low = 0;
+    let high = nodes.length - 1;
+    while (low < high) {
+      const middle = (low + high + 1) >> 1;
+      if (starts[middle]! <= at) low = middle;
+      else high = middle - 1;
+    }
     const range = document.createRange();
-    range.setStart(character[0], character[1]);
-    range.setEnd(character[0], character[1] + 1);
+    range.setStart(nodes[low]!, offsets[at]!);
+    range.setEnd(nodes[low]!, offsets[at]! + 1);
     return range.getBoundingClientRect();
   };
+
+  const contentWidth = () => contentBox?.getBoundingClientRect().width;
 
   const capture = (): Place | undefined => {
     const line = readingLine();
     const index = firstEndingBelow(line);
     const paragraph = paragraphs[index];
-    if (paragraph === undefined || column === null) return undefined;
-    const all = characters(paragraph);
+    const width = contentWidth();
+    if (paragraph === undefined || width === undefined) return undefined;
+    const all = characters(index, paragraph);
     let low = 0;
-    let high = Math.max(0, all.length - 1);
+    let high = Math.max(0, all.offsets.length - 1);
     while (low < high) {
       const middle = (low + high) >> 1;
       if (characterBox(paragraph, all, middle).bottom > line) high = middle;
@@ -107,7 +142,7 @@
       index,
       offset: low,
       top: characterBox(paragraph, all, low).top,
-      width: column.clientWidth
+      width
     };
   };
 
@@ -118,7 +153,7 @@
     const paragraph = paragraphs[index];
     if (paragraph === undefined) return;
     const shift =
-      characterBox(paragraph, characters(paragraph), offset).top -
+      characterBox(paragraph, characters(index, paragraph), offset).top -
       top +
       unscrolled;
     const from = scrollY;
@@ -128,9 +163,7 @@
   };
 
   const placeBeforeReflow = () =>
-    place !== undefined && place.width !== column?.clientWidth
-      ? place
-      : capture();
+    place !== undefined && place.width !== contentWidth() ? place : capture();
 
   const keepPlace = (change: () => void) => {
     const before = placeBeforeReflow();
@@ -140,9 +173,15 @@
     place = capture();
   };
 
+  let remembering = 0;
+
   const rememberPlace = () => {
-    if (place === undefined || place.width === column?.clientWidth)
-      place = capture();
+    if (remembering !== 0) return;
+    remembering = requestAnimationFrame(() => {
+      remembering = 0;
+      if (place === undefined || place.width === contentWidth())
+        place = capture();
+    });
   };
 
   const changeSettings = (next: Settings) => {
@@ -166,17 +205,28 @@
   };
 
   $effect(() => {
-    if (doc === undefined || column === null || probe === null) return;
-    const [measured, sample] = [column, probe];
+    if (
+      doc === undefined ||
+      column === null ||
+      contentBox === null ||
+      probe === null
+    )
+      return;
+    const [measured, box, sample] = [column, contentBox, probe];
     const texts = doc.sections.flatMap((section) => section.paragraphs);
     untrack(() => rows.clear());
+    indexes.length = 0;
     const layouter = new Layouter(texts, viewport, (laidOut) =>
       keepPlace(() => {
-        for (const [index, lines] of laidOut)
+        for (const [index, lines] of laidOut) {
+          indexes[index] = undefined;
           if (lines === null) rows.delete(index);
           else rows.set(index, lines);
+        }
       })
     );
+    const fontsLoaded = document.fonts.ready;
+    let live = true;
     const widths = new WeakMap<Element, number>();
     const observer = new ResizeObserver((entries) => {
       let resized = false;
@@ -186,16 +236,15 @@
       }
       if (!resized) return;
       keepPlace(() => {});
-      layouter.fit(measure(measured, sample));
+      void fontsLoaded.then(() => {
+        if (live) layouter.fit(measure(measured, sample));
+      });
     });
-    let live = true;
-    void document.fonts.ready.then(() => {
-      if (!live) return;
-      observer.observe(measured);
-      observer.observe(sample);
-    });
+    observer.observe(box);
+    observer.observe(sample);
     return () => {
       live = false;
+      cancelAnimationFrame(remembering);
       observer.disconnect();
       layouter.stop();
     };
@@ -221,7 +270,7 @@
     <SettingsSheet {settings} onchange={changeSettings} />
   </header>
   <main bind:this={column} data-column>
-    <div data-probe aria-hidden="true">
+    <div bind:this={contentBox} data-probe aria-hidden="true">
       <span bind:this={probe}>{SAMPLE}</span>
     </div>
     {#if doc === undefined}
@@ -253,7 +302,7 @@
                 bind:this={paragraphs[index]}
                 data-rows={lines === undefined ? undefined : ''}
               >
-                {#if lines === undefined}{text}{:else}{#each lines as line, row (row)}<span
+                {#if lines === undefined}{#each textRuns(text) as run, part (part)}{run}{/each}{:else}{#each lines as line, row (row)}<span
                       data-depth={line.depth}
                       >{#each line.tokens as token, word (word)}<span
                           data-role={token.role}>{token.text}</span

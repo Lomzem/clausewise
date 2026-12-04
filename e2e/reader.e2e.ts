@@ -20,6 +20,11 @@ const LONG_LINK = [
   `Read https://example.com/${'archive/'.repeat(40)}chapter-one.html before Monday.`,
   'The second paragraph is ordinary prose that wraps the usual way.'
 ].join('\n\n');
+const VERY_LONG = [
+  SHORT,
+  'Holmes said nothing, and the fire burned low. '.repeat(24_800),
+  SHORT
+].join('\n\n');
 const SHEET_TEXT = [
   'Text settings',
   'Text size',
@@ -468,6 +473,98 @@ test('rotating the phone lays the rows out again for the wider column and keeps 
   await expect.poll(() => longestRow(page)).toBeLessThanOrEqual(portrait);
   await settled(page);
   await expectSamePlace(page, place, 'landscape to portrait');
+});
+
+test('a change of the column insets keeps the first visible text', async ({
+  page
+}) => {
+  await openText(page, 'chapter.txt', CHAPTER);
+  await laidOut(page);
+  await settled(page);
+  await scrollIntoLongParagraph(page);
+  const place = await firstVisibleCharacter(page);
+  await page
+    .locator('[data-column]')
+    .evaluate((column) => (column.style.paddingInline = '60px'));
+  await settled(page);
+  await expectSamePlace(page, place, 'wider insets');
+});
+
+test('a scroll inside a very long paragraph costs less than a quarter of one pass over its text', async ({
+  page
+}) => {
+  await page.addInitScript(() => {
+    const spent = { ms: 0 };
+    Object.assign(window, { spent });
+    const timed =
+      <A extends unknown[]>(run: (...args: A) => unknown) =>
+      (...args: A) => {
+        const start = performance.now();
+        try {
+          return run(...args);
+        } finally {
+          spent.ms += performance.now() - start;
+        }
+      };
+    const listen = window.addEventListener.bind(window);
+    window.addEventListener = (
+      type: string,
+      listener: EventListenerOrEventListenerObject,
+      options?: boolean | AddEventListenerOptions
+    ) =>
+      listen(
+        type,
+        type === 'scroll' && typeof listener === 'function'
+          ? timed(listener)
+          : listener,
+        options
+      );
+    const frame = window.requestAnimationFrame.bind(window);
+    window.requestAnimationFrame = (callback) => frame(timed(callback));
+  });
+  await holdLayout(page);
+  await openText(page, 'long.txt', VERY_LONG);
+  await scrollIntoLongParagraph(page);
+  const { perScroll, pass } = await page.evaluate(async () => {
+    const frames = () =>
+      new Promise((resolve) =>
+        requestAnimationFrame(() => requestAnimationFrame(resolve))
+      );
+    const longest = [...document.querySelectorAll('article p')].reduce(
+      (best, paragraph) =>
+        (paragraph.textContent?.length ?? 0) > (best.textContent?.length ?? 0)
+          ? paragraph
+          : best
+    );
+    const passes = [0, 1, 2].map(() => {
+      const start = performance.now();
+      let count = 0;
+      const walker = document.createTreeWalker(longest, NodeFilter.SHOW_TEXT);
+      for (let node = walker.nextNode(); node; node = walker.nextNode()) {
+        const text = node.textContent ?? '';
+        for (let at = 0; at < text.length; at += 1)
+          if (text[at]!.trim() !== '') count += 1;
+      }
+      return count > 0 ? performance.now() - start : 0;
+    });
+    const spent = (window as unknown as { spent: { ms: number } }).spent;
+    scrollBy(0, 4);
+    await frames();
+    spent.ms = 0;
+    const scrolls = 20;
+    for (let step = 0; step < scrolls; step += 1) {
+      scrollBy(0, 4);
+      await frames();
+    }
+    return {
+      perScroll: spent.ms / scrolls,
+      pass: passes.sort((x, y) => x - y)[1]!
+    };
+  });
+  console.log(
+    `scroll handler: ${perScroll.toFixed(2)} ms per scroll, one pass over the text ${pass.toFixed(2)} ms`
+  );
+  expect(perScroll).toBeLessThan(pass / 4);
 });
 
 test('a paragraph whose layout fails at a new width falls back to plain text', async ({
