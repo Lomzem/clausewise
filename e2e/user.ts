@@ -4,8 +4,15 @@ import type { Budget } from './budgets.ts';
 const SCREENS = 'budget-screens';
 
 const recordScreens = (key: string) => {
+  if (window !== window.top) return;
   const visible = (element: Element | null) =>
-    element !== null && element.checkVisibility();
+    element !== null &&
+    element.checkVisibility({
+      checkOpacity: true,
+      checkVisibilityCSS: true,
+      opacityProperty: true,
+      visibilityProperty: true
+    });
   const screen = () => {
     const dialog = [...document.querySelectorAll('[role="dialog"]')].find(
       visible
@@ -53,7 +60,8 @@ const distanceIntoView = (locator: Locator) =>
     ) {
       const { overflowY } = getComputedStyle(parent);
       if (overflowY !== 'auto' && overflowY !== 'scroll') continue;
-      distance += outside(box, parent.getBoundingClientRect());
+      const top = parent.getBoundingClientRect().top + parent.clientTop;
+      distance += outside(box, { top, bottom: top + parent.clientHeight });
     }
     return distance;
   });
@@ -162,7 +170,8 @@ export class User {
               range.setEnd(node, at + 1);
               const { top, bottom } = range.getBoundingClientRect();
               return (
-                Math.max(0, line - bottom) + Math.max(0, top - innerHeight)
+                (bottom > line ? 0 : line - bottom + 1) +
+                Math.max(0, top - innerHeight)
               );
             }
             count += 1;

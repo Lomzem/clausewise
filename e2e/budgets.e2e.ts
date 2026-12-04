@@ -84,6 +84,30 @@ const routeArticle = async (page: Page) => {
   });
 };
 
+const savedEntries = (page: Page) =>
+  page.evaluate(
+    () =>
+      new Promise<number>((resolve, reject) => {
+        const request = indexedDB.open('clausewise');
+        request.onerror = () => reject(request.error);
+        request.onsuccess = () => {
+          const database = request.result;
+          const count = database
+            .transaction('entries')
+            .objectStore('entries')
+            .count();
+          count.onsuccess = () => {
+            database.close();
+            resolve(count.result);
+          };
+          count.onerror = () => {
+            database.close();
+            reject(count.error);
+          };
+        };
+      })
+  );
+
 const saveNote = async (page: Page, name: string) => {
   await openText(page, `${name}.txt`, `The ${name} was quiet that morning.`);
   await button(page, 'Close').click();
@@ -190,11 +214,7 @@ const routes: { readonly [T in Task]: Route } = {
       await expect(
         user.page.getByRole('main').getByRole('listitem')
       ).toHaveCount(0);
-      await user.page.reload();
-      await expect(button(user.page, 'Choose file')).toBeVisible();
-      await expect(
-        user.page.getByRole('main').getByRole('listitem')
-      ).toHaveCount(0);
+      await expect.poll(() => savedEntries(user.page)).toBe(0);
     }
   },
   'reset text settings': {
