@@ -27,7 +27,7 @@
     Removed,
     Saved
   } from '#lib/library/library.js';
-  import { readShare, type Anchor } from '#lib/reader/anchor.js';
+  import { shareOf, type Anchor } from '#lib/reader/anchor.js';
   import Reader from '#lib/reader/reader.svelte';
 
   type Entry = 'choose' | 'text' | 'link';
@@ -229,12 +229,13 @@
 
   const percent = (read: number) => `${String(Math.floor(read * 100))}%`;
 
-  const savePlace =
-    ({ entry: { key, id }, doc }: Saved) =>
-    async (place: Anchor) =>
+  const savePlace = ({ entry: { key, id }, doc }: Saved) => {
+    const share = shareOf(doc);
+    return async (place: Anchor) =>
       (await fromLibrary((library) =>
-        library.savePlace(key, id, place, readShare(doc, place))
+        library.savePlace(key, id, place, share(place))
       )) ?? false;
+  };
 
   const focusHome = async (key?: DocKey) => {
     await tick();

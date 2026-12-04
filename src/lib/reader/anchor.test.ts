@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, expect, jest, test } from 'bun:test';
-import { anchorSaver, parseAnchor, readShare, type Anchor } from './anchor';
+import { anchorSaver, parseAnchor, shareOf, type Anchor } from './anchor';
 
 beforeEach(() => jest.useFakeTimers());
 afterEach(() => jest.useRealTimers());
@@ -96,14 +96,14 @@ test('the share read counts the characters before the anchor', () => {
       paragraphs: lengths.map((length) => 'x'.repeat(length))
     }))
   });
-  expect(readShare(doc([1_000]), { index: 0, offset: 500 })).toBe(0.5);
-  expect(readShare(doc([100], [300]), { index: 1, offset: 150 })).toBe(0.625);
-  expect(readShare(doc([100]), { index: 3, offset: 0 })).toBe(1);
-  expect(readShare(doc(), { index: 0, offset: 0 })).toBe(0);
+  expect(shareOf(doc([1_000]))({ index: 0, offset: 500 })).toBe(0.5);
+  expect(shareOf(doc([100], [300]))({ index: 1, offset: 150 })).toBe(0.625);
+  expect(shareOf(doc([100]))({ index: 3, offset: 0 })).toBe(1);
+  expect(shareOf(doc())({ index: 0, offset: 0 })).toBe(0);
   const spaced = {
     ...doc(),
     sections: [{ title: '', paragraphs: ['ab cd  ef\n', 'gh ij'] }]
   };
-  expect(readShare(spaced, { index: 0, offset: 3 })).toBe(0.3);
-  expect(readShare(spaced, { index: 1, offset: 2 })).toBe(0.8);
+  expect(shareOf(spaced)({ index: 0, offset: 3 })).toBe(0.3);
+  expect(shareOf(spaced)({ index: 1, offset: 2 })).toBe(0.8);
 });

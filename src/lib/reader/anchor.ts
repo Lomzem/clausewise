@@ -44,17 +44,16 @@ export const anchorSaver = (
   return { note, flush };
 };
 
-export const readShare = (
-  { sections }: Doc,
-  { index, offset }: Anchor
-): number => {
-  const lengths = sections.flatMap(({ paragraphs }) =>
-    paragraphs.map((paragraph) => paragraph.replace(/\s/g, '').length)
-  );
-  const total = lengths.reduce((sum, length) => sum + length, 0);
-  if (total === 0) return 0;
-  const before = lengths
-    .slice(0, index)
-    .reduce((sum, length) => sum + length, 0);
-  return Math.min(1, (before + Math.min(offset, lengths[index] ?? 0)) / total);
+export const shareOf = ({ sections }: Doc) => {
+  const before = [0];
+  for (const { paragraphs } of sections)
+    for (const paragraph of paragraphs)
+      before.push(before.at(-1)! + paragraph.replace(/\s/g, '').length);
+  const total = before.at(-1)!;
+  return ({ index, offset }: Anchor): number => {
+    if (total === 0) return 0;
+    const start = before[Math.min(index, before.length - 1)]!;
+    const end = before[Math.min(index + 1, before.length - 1)]!;
+    return Math.min(1, (start + Math.min(offset, end - start)) / total);
+  };
 };

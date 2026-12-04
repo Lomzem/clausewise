@@ -1010,14 +1010,18 @@ test('Done leaves edit mode without removing anything, and the keyboard keeps it
   await expect(page.getByRole('button', { name: 'Paste' })).toBeVisible();
 });
 
-test('a batch remove that fails after its first delete keeps every document', async ({
+test('a batch remove that fails after its first document keeps every document', async ({
   page
 }) => {
   await page.addInitScript(() => {
     const remove = IDBObjectStore.prototype.delete;
     IDBObjectStore.prototype.delete = function (query) {
       const armed = window as unknown as { failRemove?: number };
-      if (armed.failRemove !== undefined && (armed.failRemove += 1) > 1)
+      if (
+        this.name === 'entries' &&
+        armed.failRemove !== undefined &&
+        ++armed.failRemove > 1
+      )
         throw new DOMException('Forced failure.', 'UnknownError');
       return remove.call(this, query);
     };
