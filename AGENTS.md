@@ -5,7 +5,7 @@ An iPhone Home Screen PWA that reformats prose into visual-syntactic text: claus
 ## Lanes
 
 - **Fast lane**, `bun run ci`: format check, syntax-only ESLint with @shadcn/lint, svelte-check, service worker `tsc`, and `bun test`, all in parallel. Run it while iterating. It must finish in 10 s.
-- **Comprehensive lane**, `bun run verify`: the fast lane, then `test:layout` (the layout performance test, 20,000 fuzz runs, the 160 KB gzip bundle limit, and the chapter sample), `vite build`, and the Playwright WebKit iPhone e2e suite. Run it before a push that touches the build, the service worker, the UI, or `src/lib/layout`.
+- **Comprehensive lane**, `bun run verify`: the fast lane, then `test:layout` (the layout performance test, 20,000 fuzz runs, the 160 KB gzip limit on the layout engine and the 2 KB limit on `src/lib/layout/lines.ts`, and the chapter sample), `vite build`, and the Playwright WebKit iPhone e2e suite. Run it before a push that touches the build, the service worker, the UI, or `src/lib/layout`.
 
 WebKit needs Ubuntu libraries. On any other host, run `bun run verify:container` or `bun run test:e2e:container`, which use the `mcr.microsoft.com/playwright` image of the installed Playwright version.
 
@@ -26,7 +26,7 @@ WebKit needs Ubuntu libraries. On any other host, run `bun run verify:container`
 
 ## Layout engine
 
-- `src/lib/layout` turns a paragraph string into indented, role-colored lines. Its rules and the hand-written golden corpus are in `src/lib/layout/corpus/README.md`.
+- `src/lib/layout` turns a paragraph string into indented, role-colored lines. UI code that only renders lines imports types and helpers from `src/lib/layout/lines.ts`, which does not pull in compromise; only code that lays out text imports `src/lib/layout/index.ts`. Its rules and the hand-written golden corpus are in `src/lib/layout/corpus/README.md`.
 - Write a corpus entry's expected layout by hand from those rules, never from engine output. `must` entries gate the fast lane; `bun run layout:report` prints the exact-match rate and a diff of each miss.
 - `bun run layout:sample <file> [maxChars]` prints any text file in the indented form for a check by eye.
 
