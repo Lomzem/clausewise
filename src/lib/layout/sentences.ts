@@ -12,6 +12,12 @@ const endsSentenceWord = (token: RawToken): boolean =>
   !nonTerminalAbbreviations.has(token.text.toLowerCase()) &&
   !/^\p{L}\.$/u.test(token.text);
 
+const periodBeforeWord = (tokens: readonly RawToken[], at: number): boolean =>
+  tokens[at]!.text.endsWith('.') &&
+  !tokens[at]!.spaceAfter &&
+  tokens[at + 1] !== undefined &&
+  tokens[at + 1]!.kind !== 'punctuation';
+
 const startsLikeSentence = (
   tokens: readonly RawToken[],
   at: number
@@ -37,7 +43,7 @@ export const splitSentences = <T extends RawToken>(
     const ends =
       (token.kind === 'punctuation' && sentenceEnders.has(token.text)) ||
       endsSentenceWord(token);
-    if (!ends) continue;
+    if (!ends || periodBeforeWord(tokens, index)) continue;
     let last = index;
     while (
       tokens[last + 1] &&

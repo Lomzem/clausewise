@@ -55,6 +55,15 @@ We met at 5 p.m. and talked.
 `
   },
   {
+    id: 'period-between-words-ends-no-sentence',
+    tier: 'must',
+    text: 'Node.js uses JavaScript. Use report.pdf for the latest draft.',
+    expected: layout`
+Node.js uses JavaScript.
+Use report.pdf for the latest draft.
+`
+  },
+  {
     id: 'abbreviation-inside-parentheses',
     tier: 'must',
     text: 'Bring a fruit (e.g. an apple) to class. Then rest.',
