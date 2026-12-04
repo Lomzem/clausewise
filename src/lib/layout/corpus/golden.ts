@@ -36,7 +36,7 @@ They talked.
   },
   {
     id: 'abbreviation-inside-parentheses',
-    tier: 'tracked',
+    tier: 'must',
     text: 'Bring a fruit (e.g. an apple) to class. Then rest.',
     expected: layout`
 Bring a fruit
@@ -362,7 +362,7 @@ She packed a map, a lamp, and a knife.
   },
   {
     id: 'appositive',
-    tier: 'tracked',
+    tier: 'must',
     text: 'My brother, a doctor in Boston, visits every summer.',
     expected: layout`
 My brother,
@@ -372,7 +372,7 @@ visits every summer.
   },
   {
     id: 'parenthetical-however',
-    tier: 'tracked',
+    tier: 'must',
     text: 'The answer, however, was wrong.',
     expected: layout`
 The answer,
@@ -382,7 +382,7 @@ was wrong.
   },
   {
     id: 'parenthetical-of-course',
-    tier: 'tracked',
+    tier: 'must',
     text: 'It was, of course, too late.',
     expected: layout`
 It was,
@@ -392,7 +392,7 @@ too late.
   },
   {
     id: 'em-dash-pair-unspaced',
-    tier: 'tracked',
+    tier: 'must',
     text: 'The old house—built in 1850—still stands.',
     expected: layout`
 The old house
@@ -402,7 +402,7 @@ still stands.
   },
   {
     id: 'em-dash-single-spaced',
-    tier: 'tracked',
+    tier: 'must',
     text: 'He had one goal — to win the race.',
     expected: layout`
 He had one goal
@@ -421,7 +421,7 @@ but I said nothing.
   },
   {
     id: 'parentheses-around-relative-clause',
-    tier: 'tracked',
+    tier: 'must',
     text: 'The museum (which opened in 2001) attracts many visitors.',
     expected: layout`
 The museum

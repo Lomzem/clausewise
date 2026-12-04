@@ -1,15 +1,18 @@
 import {
+  isDash,
   isOpeningPunctuation,
   startsClause,
   startsVerbGroup,
   type Tokens
 } from './grammar.ts';
 import {
+  appositiveDeterminers,
   articles,
   conjunctions,
   contentNouns,
   nominativePronouns,
-  relativeAntecedentPronouns
+  relativeAntecedentPronouns,
+  sentenceEnders
 } from './lexicon.ts';
 import { deeper, type Depth, type Role } from './types.ts';
 
@@ -51,7 +54,9 @@ type Opening =
   | 'subordinateBeforeClause'
   | 'relative'
   | 'relativeThat'
-  | 'coordinator';
+  | 'coordinator'
+  | 'interjection'
+  | 'introducer';
 
 type Marker = { readonly phrase: readonly string[]; readonly opening: Opening };
 
@@ -69,8 +74,30 @@ const markers: readonly Marker[] = [
   ...phrases('subordinateBeforeClause', 'since, after, before, until'),
   ...phrases('relative', 'who, whom, whose, which'),
   ...phrases('relativeThat', 'that'),
-  ...phrases('coordinator', 'and, but, or, nor, yet, so')
+  ...phrases('coordinator', 'and, but, or, nor, yet, so'),
+  ...phrases(
+    'interjection',
+    'however, therefore, moreover, nevertheless, nonetheless, consequently, ' +
+      'furthermore, thus, hence, indeed, of course, in fact, after all, ' +
+      'by the way, that is, in other words, on the other hand, in short, ' +
+      'at least, as a result, i think, i believe, i suppose, i take it, ' +
+      'i fear, i hope, you know, you see, it seems, perhaps, unfortunately, ' +
+      'fortunately, naturally, apparently, surely'
+  ),
+  ...phrases(
+    'introducer',
+    'such as, for example, for instance, including, e.g., i.e., namely'
+  )
 ];
+
+const interjectionEnds: ReadonlySet<string> = new Set([
+  ',',
+  ';',
+  '.',
+  '!',
+  '?',
+  ')'
+]);
 
 type ThatReading = 'relative' | 'complementizer' | 'determiner' | 'pronoun';
 
@@ -113,6 +140,12 @@ const readThat = (tokens: Tokens, at: number): ThatReading => {
     return 'pronoun';
   return 'determiner';
 };
+
+const clauseOpenings: ReadonlySet<Opening> = new Set([
+  'subordinate',
+  'subordinateBeforeClause',
+  'relative'
+]);
 
 const markersByFirstWord = new Map<string, readonly Marker[]>();
 for (const marker of [...markers].sort(
@@ -274,28 +307,58 @@ export const analyzeSentence = (tokens: Tokens): SentenceAnalysis => {
       while (isOpeningPunctuation(tokens, before)) before -= 1;
       const separator = tokens[before]?.text;
       if (separator !== ',' && separator !== ';') return false;
-      const nextMarker = matchMarker(at + 1)?.opening;
       if (
         !startsClause(tokens, at + 1) &&
-        nextMarker !== 'subordinate' &&
-        nextMarker !== 'subordinateBeforeClause' &&
-        nextMarker !== 'relative'
+        !markersAt(at + 1).some((marker) => clauseOpenings.has(marker.opening))
       )
         return false;
       startLine(at, top().depth);
       top().lastVerb = undefined;
       return true;
+    },
+    interjection: (at, length) => {
+      if (tokens[at - 1]?.text !== ',') return false;
+      const after = tokens[at + length];
+      if (after !== undefined && !interjectionEnds.has(after.text))
+        return false;
+      push('parenthetical', at, deeper(top().depth));
+      return true;
+    },
+    introducer: (at) => {
+      if (tokens[at - 1]?.text !== ',') return false;
+      push('parenthetical', at, deeper(top().depth));
+      return true;
     }
   };
 
-  const matchMarker = (at: number): Marker | undefined =>
-    markersByFirstWord
-      .get(tokens[at]!.lower)
-      ?.find((marker) =>
-        marker.phrase.every(
-          (word, offset) => tokens[at + offset]?.lower === word
-        )
-      );
+  const markersAt = (at: number): readonly Marker[] =>
+    (markersByFirstWord.get(tokens[at]?.lower ?? '') ?? []).filter((marker) =>
+      marker.phrase.every((word, offset) => tokens[at + offset]?.lower === word)
+    );
+
+  const phraseEnd = (from: number): number => {
+    let at = from;
+    while (tokens[at] && tokens[at]!.kind !== 'punctuation') at += 1;
+    return at;
+  };
+
+  const hasVerb = (from: number, to: number): boolean =>
+    tokens.slice(from, to).some((token) => token.role === 'verb');
+
+  const appositiveFollows = (comma: number): boolean => {
+    const start = comma + 1;
+    if (tokens[comma - 1]?.role !== 'noun') return false;
+    const first = tokens[start];
+    if (!first || !appositiveDeterminers.has(first.lower)) return false;
+    const end = phraseEnd(start);
+    if (hasVerb(start, end)) return false;
+    const closing = tokens[end];
+    if (closing === undefined || sentenceEnders.has(closing.text)) return true;
+    if (closing.text !== ',') return false;
+    const next = tokens[end + 1];
+    if (!next || next.lower === 'and' || next.lower === 'or') return false;
+    return hasVerb(end + 1, phraseEnd(end + 1));
+  };
 
   const handlePunctuation = (at: number): void => {
     const text = tokens[at]!.text;
@@ -308,11 +371,30 @@ export const analyzeSentence = (tokens: Tokens): SentenceAnalysis => {
         startsClause(tokens, at + 1)
       )
         startLine(at + 1, top().depth);
+      else if (appositiveFollows(at))
+        push('parenthetical', at + 1, deeper(top().depth));
     } else if (text === ';') {
       popWhile((frame) => !frameBehavior[frame.kind].bracket);
       top().lastVerb = undefined;
       resume = true;
       clauseStart = at + 1;
+    } else if (text === ')' || text === ']') {
+      if (stack.some((frame) => frame.kind === 'paren')) {
+        while (stack.pop()!.kind !== 'paren');
+        resume = true;
+      }
+    } else if (isDash(tokens, at)) {
+      const bracket = stack.findLast(
+        (frame) => frameBehavior[frame.kind].bracket
+      );
+      if (bracket?.kind === 'dash') {
+        while (stack.pop()!.kind !== 'dash');
+        resume = true;
+      } else {
+        push('dash', at, deeper(top().depth));
+      }
+    } else if (text === '(' || text === '[') {
+      push('paren', at, deeper(top().depth));
     }
   };
 
@@ -322,16 +404,19 @@ export const analyzeSentence = (tokens: Tokens): SentenceAnalysis => {
       handlePunctuation(at);
       continue;
     }
-    const marker = articles.has(tokens[at - 1]?.lower ?? '')
+    const opened = articles.has(tokens[at - 1]?.lower ?? '')
       ? undefined
-      : matchMarker(at);
-    if (marker && openings[marker.opening](at, marker.phrase.length)) {
-      at += marker.phrase.length - 1;
+      : markersAt(at).find((marker) =>
+          openings[marker.opening](at, marker.phrase.length)
+        );
+    if (opened) {
+      at += opened.phrase.length - 1;
       continue;
     }
     if (startsVerbGroup(tokens, at) && !token.gerund) closeOnVerb(at);
     if (resume) startLine(at, top().depth);
-    if (roles[at] === 'verb') top().lastVerb = at;
+    if (roles[at] === 'verb' && !token.gerund && tokens[at - 1]?.lower !== 'to')
+      top().lastVerb = at;
   }
 
   const lines = [...starts]

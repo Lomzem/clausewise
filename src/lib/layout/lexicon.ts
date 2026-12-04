@@ -57,7 +57,9 @@ export const contentNouns = words(`
   fact idea belief news hope claim notion evidence possibility chance feeling
   thought sense assumption view conclusion impression rumor rumour suggestion
   proof sign knowledge doubt fear theory argument statement report truth
-  certainty assurance promise realization principle
+  certainty assurance promise realization principle proposition conviction
+  observation hypothesis premise warning reminder indication guarantee
+  insistence contention expectation presumption
 `);
 
 export const openingQuotes = words(`" “ ‘ ' ( [`);
@@ -76,3 +78,7 @@ export const indefinitePronouns = words(`
 export const timeAdverbs = words(`today yesterday tomorrow tonight`);
 
 export const articles = words(`a an the`);
+
+export const appositiveDeterminers = words(
+  `a an the my your his her its our their`
+);
