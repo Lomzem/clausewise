@@ -1,0 +1,369 @@
+import { describe, expect, test } from 'bun:test';
+import { fileURLToPath } from 'node:url';
+import { ESLint } from 'eslint';
+
+const root = fileURLToPath(new URL('..', import.meta.url));
+const eslint = new ESLint({ cwd: root });
+
+const errorLines = async (rule: string, path: string, source: string) => {
+  const [result] = await eslint.lintText(source, {
+    filePath: `${root}${path}`
+  });
+  const messages = result?.messages ?? [];
+  expect(messages.filter((message) => message.ruleId === null)).toEqual([]);
+  return messages
+    .filter((message) => message.ruleId === `clausewise/${rule}`)
+    .map((message) => message.line);
+};
+
+type Case = readonly [name: string, path: string, source: string];
+
+const expectFlagged = (rule: string, cases: readonly Case[]) =>
+  test.each(cases)('flags %s', async (_name, path, source) => {
+    const marked = source
+      .split('\n')
+      .flatMap((line, index) =>
+        line.includes('// flagged') ? [index + 1] : []
+      );
+    expect(marked).not.toEqual([]);
+    expect(await errorLines(rule, path, source)).toEqual(marked);
+  });
+
+const expectAllowed = (rule: string, cases: readonly Case[]) =>
+  test.each(cases)('allows %s', async (_name, path, source) => {
+    expect(await errorLines(rule, path, source)).toEqual([]);
+  });
+
+describe('clausewise/fixed-time-limit', () => {
+  expectFlagged('fixed-time-limit', [
+    [
+      'the 750 ms ceiling at layout.verify.ts:62 in 3ebc92e~1, a time from child processes',
+      'src/lib/layout/layout.verify.ts',
+      `const median = (runs) => runs.map((run) => run.ms).sort((a, b) => a - b)[1];
+const layoutMs = median(layout);
+const taggerMs = median(tagger);
+const ratio = layoutMs / taggerMs;
+expect(layoutMs).toBeLessThan(750); // flagged
+expect(ratio).toBeLessThan(1.25);
+`
+    ],
+    [
+      'the 500 ms wrap limits at layout.verify.ts:77, 90, and 102 in 3ebc92e~1',
+      'src/lib/layout/layout.verify.ts',
+      `for (const maxChars of [1, 40]) {
+  const started = performance.now();
+  const lines = layoutParagraph(text, { maxChars });
+  const elapsed = performance.now() - started;
+  expect(rebuild(lines)).toBe(normalize(text));
+  expect(overlongLineWithManyWords(lines, maxChars)).toBe(false);
+  expect(elapsed).toBeLessThan(500); // flagged
+}
+`
+    ],
+    [
+      'the 1 s join limit at text.test.ts:61 on main',
+      'src/lib/import/text.test.ts',
+      `const started = performance.now();
+const paragraphs = paragraphsFromText(text);
+const elapsed = performance.now() - started;
+expect(paragraphs).toHaveLength(1);
+expect(elapsed).toBeLessThan(1_000); // flagged
+`
+    ],
+    [
+      'the 1 s zip-bomb limit at signature.test.ts:56 on main',
+      'src/lib/import/signature.test.ts',
+      `const start = performance.now();
+expect(detectFormat(bomb)).toBeUndefined();
+expect(performance.now() - start).toBeLessThan(1_000); // flagged
+`
+    ],
+    [
+      'a limit in a constant binding',
+      'src/lib/import/text.test.ts',
+      `const budgetMs = 500;
+const started = Date.now();
+run();
+expect(Date.now() - started).toBeLessThan(budgetMs); // flagged
+`
+    ],
+    [
+      'a limit in an imported constant',
+      'src/lib/import/text.test.ts',
+      `import { BUDGET } from './budget';
+const started = performance.now();
+run();
+expect(performance.now() - started).toBeLessThanOrEqual(BUDGET); // flagged
+`
+    ],
+    [
+      'a limit written as arithmetic',
+      'src/lib/import/text.test.ts',
+      `const started = performance.now();
+run();
+expect(performance.now() - started).toBeLessThan(2 * 500); // flagged
+`
+    ],
+    [
+      'a comparison asserted with toBe(true)',
+      'src/lib/import/text.test.ts',
+      `const started = performance.now();
+run();
+const elapsed = performance.now() - started;
+expect(elapsed < 1000).toBe(true); // flagged
+expect(1000 > elapsed).toBeTruthy(); // flagged
+`
+    ],
+    [
+      'a time named ratio',
+      'src/lib/import/text.test.ts',
+      `const started = performance.now();
+run();
+const ratio = performance.now() - started;
+expect(ratio).toBeLessThan(500); // flagged
+`
+    ],
+    [
+      'a time from a local timing helper',
+      'src/lib/import/text.test.ts',
+      `const timed = (run: () => void) => {
+  const started = performance.now();
+  run();
+  return performance.now() - started;
+};
+expect(timed(run)).toBeLessThan(200); // flagged
+expect(500).toBeGreaterThan(timed(run)); // flagged
+`
+    ],
+    [
+      'a time from process.hrtime.bigint converted to milliseconds',
+      'src/lib/import/text.test.ts',
+      `const started = process.hrtime.bigint();
+run();
+const nanos = process.hrtime.bigint() - started;
+expect(Number(nanos) / 1e6).toBeLessThan(500); // flagged
+`
+    ],
+    [
+      'a time from Bun.nanoseconds',
+      'src/lib/import/text.test.ts',
+      `const started = Bun.nanoseconds();
+run();
+expect((Bun.nanoseconds() - started) / 1e6).toBeLessThan(500); // flagged
+`
+    ]
+  ]);
+
+  expectAllowed('fixed-time-limit', [
+    [
+      'a count limit in a file that reads a clock',
+      'src/lib/layout/layout.verify.ts',
+      `const started = performance.now();
+const lines = layoutParagraph(text, { maxChars: 40 });
+console.info(performance.now() - started);
+expect(lines.length).toBeLessThan(40);
+expect(paragraphs).toHaveLength(1);
+`
+    ],
+    [
+      'a ratio of two timings',
+      'src/lib/layout/layout.verify.ts',
+      `const time = medianTime(() => run(double));
+const base = medianTime(() => run(single));
+expect(time / base).toBeLessThan(3);
+`
+    ],
+    [
+      'a ratio from a local ratio helper',
+      'src/lib/layout/layout.verify.ts',
+      `const timed = (run: () => void) => {
+  const started = performance.now();
+  run();
+  return performance.now() - started;
+};
+const ratioOf = (measured: () => void, baseline: () => void) =>
+  timed(measured) / timed(baseline);
+expect(ratioOf(run4, run1)).toBeLessThan(8);
+`
+    ],
+    [
+      'a ratio of destructured medians',
+      'scripts/speed.ts',
+      `const { time, base } = interleavedMedians(measured, baseline);
+const ratio = time / base;
+expect(ratio).toBeLessThan(8);
+`
+    ],
+    [
+      'a time against a limit scaled from another time in the same run',
+      'src/lib/layout/layout.verify.ts',
+      `let started = performance.now();
+run(single);
+const base = performance.now() - started;
+started = performance.now();
+run(double);
+const elapsed = performance.now() - started;
+expect(elapsed).toBeLessThan(base * 3);
+`
+    ],
+    [
+      'the ratio check in scripts/speed.ts',
+      'scripts/speed.ts',
+      `export const expectRatioBelow = (label: string, measured: () => unknown, baseline: () => unknown, limit: number) => {
+  expect(measureRatio(label, measured, baseline, limit)).toBeLessThan(limit);
+};
+`
+    ],
+    [
+      'a throttle in app code',
+      'src/lib/reader/anchor.ts',
+      `export const due = (last: number) => performance.now() - last >= 500;
+`
+    ]
+  ]);
+});
+
+describe('clausewise/file-url-pathname', () => {
+  expectFlagged('file-url-pathname', [
+    [
+      'the spawn path at layout.verify.ts:29 in dec53b9',
+      'src/lib/layout/layout.verify.ts',
+      `const coldRun = (): SpeedRun => {
+  const run = Bun.spawnSync([
+    process.execPath,
+    new URL('../../../scripts/layout-speed.ts', import.meta.url).pathname // flagged
+  ]);
+  return JSON.parse(run.stdout.toString()) as SpeedRun;
+};
+`
+    ],
+    [
+      'the ESLint root at ui-lint.test.ts:5 in 5330b75',
+      'scripts/ui-lint.verify.ts',
+      `const root = new URL('..', import.meta.url).pathname; // flagged
+const eslint = new ESLint({ cwd: root });
+`
+    ],
+    [
+      'the fixture path at library.e2e.ts:24 in 0433d37',
+      'e2e/library.e2e.ts',
+      `const ALICE = new URL('fixtures/alice.epub', import.meta.url).pathname; // flagged
+`
+    ],
+    [
+      'the pathname of a module URL in a local binding',
+      'scripts/fixtures.ts',
+      `import { readFileSync } from 'node:fs';
+const url = new URL('fixture.pdf', import.meta.url);
+const data = readFileSync(url.pathname); // flagged
+`
+    ],
+    [
+      'the fixture path at import.e2e.ts:13, a URL resolved against a module URL binding',
+      'e2e/import.e2e.ts',
+      `const FIXTURES = new URL('fixtures/', import.meta.url);
+const fixturePath = (name: string) => new URL(name, FIXTURES).pathname; // flagged
+`
+    ],
+    [
+      'a module URL pathname in app markup',
+      'src/routes/icon.svelte',
+      `<script lang="ts">
+  const icon = new URL('./icon.png', import.meta.url).pathname; // flagged
+</script>
+
+<img src={icon} alt="" />
+`
+    ]
+  ]);
+
+  expectAllowed('file-url-pathname', [
+    [
+      'the pathname of the page URL in app code',
+      'src/routes/page.ts',
+      `export const here = () => new URL(location.href).pathname;
+`
+    ],
+    [
+      'the pathname of a URL built from import.meta.env',
+      'src/routes/page.ts',
+      `export const base = new URL(import.meta.env.BASE_URL, location.href).pathname;
+`
+    ],
+    [
+      'the pathname of a request URL in the fetch Worker',
+      'worker/src/handler.ts',
+      `export const path = (request: Request) => new URL(request.url).pathname;
+`
+    ],
+    [
+      'fileURLToPath of a module URL',
+      'scripts/fixtures.ts',
+      `import { fileURLToPath } from 'node:url';
+const root = fileURLToPath(new URL('..', import.meta.url));
+`
+    ]
+  ]);
+});
+
+describe('clausewise/fast-lane-imports', () => {
+  expectFlagged('fast-lane-imports', [
+    [
+      'the ESLint import at ui-lint.test.ts:4 in f90af9d',
+      'scripts/ui-lint.test.ts',
+      `import { expect, test } from 'bun:test';
+import { ESLint } from 'eslint'; // flagged
+`
+    ],
+    [
+      'the jsdom import at index.test.ts:11 in 76faa94',
+      'src/lib/import/index.test.ts',
+      `import { Effect, Result } from 'effect';
+import { JSDOM } from 'jsdom'; // flagged
+`
+    ],
+    [
+      'a pdf.js subpath import',
+      'src/lib/import/pdf.test.ts',
+      `import * as pdfjs from 'pdfjs-dist/legacy/build/pdf.mjs'; // flagged
+`
+    ],
+    [
+      'a Playwright import',
+      'e2e/home.test.ts',
+      `import { test } from '@playwright/test'; // flagged
+`
+    ],
+    [
+      'an import with one value among type specifiers',
+      'src/lib/import/html.test.ts',
+      `import { type JSDOM, VirtualConsole } from 'jsdom'; // flagged
+`
+    ],
+    [
+      'a literal dynamic import',
+      'src/lib/import/html.test.ts',
+      `const { JSDOM } = await import('jsdom'); // flagged
+const pdfjs = await import(\`pdfjs-dist\`); // flagged
+`
+    ]
+  ]);
+
+  expectAllowed('fast-lane-imports', [
+    [
+      'a type-only import',
+      'src/lib/import/html.test.ts',
+      `import type { JSDOM } from 'jsdom';
+import { type DOMWindow } from 'jsdom';
+export type Window = DOMWindow | JSDOM['window'];
+`
+    ],
+    [
+      'jsdom in a comprehensive-lane file',
+      'src/lib/import/index.verify.ts',
+      `import { JSDOM } from 'jsdom';
+const pdfjs = await import('pdfjs-dist');
+`
+    ]
+  ]);
+});

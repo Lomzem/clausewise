@@ -28,7 +28,7 @@
     "test:layout": "bun test ./src/lib/layout/layout.verify.ts && bun run layout:size && bun run layout:sample src/lib/layout/corpus/chapter-scandal-in-bohemia.txt",
     "test:e2e:container": "bun scripts/e2e-container.ts",
     "test:import": "bun test ./src/lib/import/index.verify.ts ./src/lib/import/speed.verify.ts",
-    "test:lint-rules": "bun test ./scripts/ui-lint.verify.ts ./scripts/main-thread-lint.verify.ts",
+    "test:lint-rules": "bun test ./scripts/ui-lint.verify.ts ./scripts/main-thread-lint.verify.ts ./scripts/repo-lint.verify.ts",
     "icons": "bun scripts/icons.ts",
     "layout:report": "bun scripts/layout-report.ts",
     "layout:sample": "bun scripts/layout-sample.ts",
