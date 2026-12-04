@@ -1,34 +1,34 @@
 import { expect, type Locator, type Page } from '@playwright/test';
 import type { Budget } from './budgets.ts';
 
-declare global {
-  interface Window {
-    readonly screensSeen: string[];
-  }
-}
+const SCREENS = 'budget-screens';
 
-const recordScreens = () => {
+const recordScreens = (key: string) => {
+  const visible = (element: Element | null) =>
+    element !== null && element.checkVisibility();
   const screen = () => {
-    const dialog = document.querySelector('[role="dialog"]');
-    if (dialog !== null) {
+    const dialog = [...document.querySelectorAll('[role="dialog"]')].find(
+      visible
+    );
+    if (dialog !== undefined) {
       const label = dialog.getAttribute('aria-labelledby');
       return `dialog ${(label && document.getElementById(label)?.textContent) ?? ''}`;
     }
-    if (document.querySelector('[data-reader]')?.checkVisibility())
-      return 'reader';
+    if (visible(document.querySelector('[data-reader]'))) return 'reader';
     const home = document.querySelector('main');
-    if (home === null || !home.checkVisibility()) return undefined;
+    if (home === null || !visible(home)) return undefined;
     const open = [...home.querySelectorAll('[aria-expanded="true"]')]
       .map((control) => control.textContent?.trim())
       .join(' ');
     const editing = home.querySelector('[role="checkbox"]') ? ' editing' : '';
     return `home ${open}${editing}`;
   };
-  const seen: string[] = [];
-  Object.defineProperty(window, 'screensSeen', { value: seen });
+  const seen: string[] = JSON.parse(sessionStorage.getItem(key) ?? '[]');
   const note = () => {
     const now = screen();
-    if (now !== undefined && now !== seen.at(-1)) seen.push(now);
+    if (now === undefined || now === seen.at(-1)) return;
+    seen.push(now);
+    sessionStorage.setItem(key, JSON.stringify(seen));
   };
   new MutationObserver(note).observe(document, {
     subtree: true,
@@ -40,29 +40,42 @@ const recordScreens = () => {
 
 const distanceIntoView = (locator: Locator) =>
   locator.evaluate((element) => {
-    const { top, bottom } = element.getBoundingClientRect();
-    return Math.max(0, bottom - innerHeight) + Math.max(0, -top);
+    const outside = (
+      { top, bottom }: DOMRect,
+      { top: from, bottom: to }: { top: number; bottom: number }
+    ) => Math.max(0, bottom - to) + Math.max(0, from - top);
+    const box = element.getBoundingClientRect();
+    let distance = outside(box, { top: 0, bottom: innerHeight });
+    for (
+      let parent = element.parentElement;
+      parent !== null;
+      parent = parent.parentElement
+    ) {
+      const { overflowY } = getComputedStyle(parent);
+      if (overflowY !== 'auto' && overflowY !== 'scroll') continue;
+      distance += outside(box, parent.getBoundingClientRect());
+    }
+    return distance;
   });
 
 export class User {
   #taps = 0;
   #scroll = 0;
   #pickers = 0;
-  #earlier: string[] = [];
   #from = 0;
 
   private constructor(readonly page: Page) {}
 
   static async on(page: Page) {
-    await page.addInitScript(recordScreens);
+    await page.addInitScript(recordScreens, SCREENS);
     return new User(page);
   }
 
-  async #seen() {
-    return [
-      ...this.#earlier,
-      ...(await this.page.evaluate(() => [...window.screensSeen]))
-    ].filter((screen, at, all) => screen !== all[at - 1]);
+  #seen() {
+    return this.page.evaluate(
+      (key) => JSON.parse(sessionStorage.getItem(key) ?? '[]') as string[],
+      SCREENS
+    );
   }
 
   async begin() {
@@ -88,18 +101,22 @@ export class User {
     this.#taps += 1;
   }
 
-  async paste(field: Locator, text: string) {
+  async paste(field: Locator) {
     await this.#reach(field);
     this.#taps += 2;
     await field.focus();
-    await this.page.keyboard.insertText(text);
+    await this.page.keyboard.press('ControlOrMeta+V');
   }
 
-  async pasteOverAll(field: Locator, text: string) {
+  async pasteOverAll(field: Locator) {
     await this.#reach(field);
     this.#taps += 3;
     await field.selectText();
-    await this.page.keyboard.insertText(text);
+    await this.page.keyboard.press('ControlOrMeta+V');
+  }
+
+  async reviewFromStart(field: Locator) {
+    await field.press('ControlOrMeta+Home');
   }
 
   async eraseAll(field: Locator) {
@@ -121,7 +138,6 @@ export class User {
   }
 
   async reload() {
-    this.#earlier = await this.#seen();
     await this.page.reload();
   }
 
@@ -146,7 +162,7 @@ export class User {
               range.setEnd(node, at + 1);
               const { top, bottom } = range.getBoundingClientRect();
               return (
-                Math.max(0, bottom - innerHeight) + Math.max(0, line - top)
+                Math.max(0, line - bottom) + Math.max(0, top - innerHeight)
               );
             }
             count += 1;

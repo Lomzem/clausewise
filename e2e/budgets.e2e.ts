@@ -65,9 +65,13 @@ const sheet = (page: Page) =>
 const copy = (page: Page, text: string) =>
   page.evaluate((copied) => navigator.clipboard.writeText(copied), text);
 
-const routeArticle = (page: Page) =>
-  page.route(`${WORKER}**`, (route) =>
-    route.fulfill({
+const routeArticle = async (page: Page) => {
+  await page.route(`${ARTICLE_URL}*`, (route) => route.abort('failed'));
+  await page.route(`${WORKER}**`, (route) => {
+    expect(new URL(route.request().url()).searchParams.get('url')).toBe(
+      ARTICLE_URL
+    );
+    return route.fulfill({
       status: 200,
       body: ARTICLE,
       headers: {
@@ -76,8 +80,9 @@ const routeArticle = (page: Page) =>
         'Access-Control-Expose-Headers': 'X-Final-URL',
         'X-Final-URL': ARTICLE_URL
       }
-    })
-  );
+    });
+  });
+};
 
 const saveNote = async (page: Page, name: string) => {
   await openText(page, `${name}.txt`, `The ${name} was quiet that morning.`);
@@ -100,7 +105,7 @@ const routes: { readonly [T in Task]: Route } = {
     },
     run: async (user) => {
       await user.tap(button(user.page, 'Paste text'));
-      await user.paste(textBox(user.page), FIRST);
+      await user.paste(textBox(user.page));
       await user.tap(button(user.page, 'Read text'));
       await expect(paragraphs(user.page)).toHaveText([FIRST]);
     }
@@ -113,20 +118,27 @@ const routes: { readonly [T in Task]: Route } = {
     },
     run: async (user) => {
       await user.tap(button(user.page, 'Open link'));
-      await user.paste(linkBox(user.page), ARTICLE_URL);
+      await user.paste(linkBox(user.page));
       await user.tap(button(user.page, 'Read link'));
       await expect(
         article(user.page).getByRole('heading', { level: 1 })
       ).toHaveText('Clause');
     }
   },
-  'type a long text and read': {
-    setup: (page) => page.goto('./'),
+  'review a long pasted text and read': {
+    setup: async (page) => {
+      await page.goto('./');
+      await copy(page, LONG);
+    },
     run: async (user) => {
       await user.tap(button(user.page, 'Paste text'));
-      await user.paste(textBox(user.page), LONG);
+      await user.paste(textBox(user.page));
+      await user.reviewFromStart(textBox(user.page));
       await user.tap(button(user.page, 'Read text'));
       await expect(paragraphs(user.page)).toHaveCount(16);
+      await expect(paragraphs(user.page).last()).toHaveText(
+        LONG.split('\n\n').at(-1)!.replaceAll('\n', ' ')
+      );
     }
   },
   'read a second pasted text': {
@@ -137,7 +149,7 @@ const routes: { readonly [T in Task]: Route } = {
     },
     run: async (user) => {
       await user.tap(button(user.page, 'Close'));
-      await user.pasteOverAll(textBox(user.page), SECOND);
+      await user.pasteOverAll(textBox(user.page));
       await user.tap(button(user.page, 'Read text'));
       await expect(paragraphs(user.page)).toHaveText([SECOND]);
     }
@@ -175,6 +187,11 @@ const routes: { readonly [T in Task]: Route } = {
         await user.tap(saved(user.page, name));
         await user.tap(button(user.page, 'Remove'));
       }
+      await expect(
+        user.page.getByRole('main').getByRole('listitem')
+      ).toHaveCount(0);
+      await user.page.reload();
+      await expect(button(user.page, 'Choose file')).toBeVisible();
       await expect(
         user.page.getByRole('main').getByRole('listitem')
       ).toHaveCount(0);
@@ -278,7 +295,7 @@ const routes: { readonly [T in Task]: Route } = {
 const overBudget = new Set<Task>([
   'paste text and read',
   'paste a link and read',
-  'type a long text and read',
+  'review a long pasted text and read',
   'read a second pasted text',
   'open a saved document after a long paste',
   'clear a typed link',
@@ -292,13 +309,13 @@ for (const [task, budget] of Object.entries(budgets) as [
   (typeof budgets)[Task]
 ][]) {
   test(`${task} stays within its budget`, async ({ page, context }) => {
-    test.fail(overBudget.has(task), 'over budget on main');
     await context.grantPermissions(['clipboard-read']);
     const user = await User.on(page);
     const route = routes[task];
     const prepared = await route.setup?.(page);
     await user.begin();
     await route.run(user, prepared as never);
+    test.fail(overBudget.has(task), 'over budget on main');
     await user.expectWithin(task, budget);
   });
 }

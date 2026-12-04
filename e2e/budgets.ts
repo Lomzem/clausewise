@@ -7,7 +7,7 @@ export type Budget = {
 export const budgets = {
   'paste text and read': { taps: 2, screens: 1, scroll: 0 },
   'paste a link and read': { taps: 2, screens: 1, scroll: 0 },
-  'type a long text and read': { taps: 4, screens: 2, scroll: 0 },
+  'review a long pasted text and read': { taps: 4, screens: 2, scroll: 0 },
   'read a second pasted text': { taps: 3, screens: 2, scroll: 0 },
   'open a saved document after a long paste': {
     taps: 2,
