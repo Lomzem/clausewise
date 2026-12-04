@@ -17,6 +17,7 @@ export type TaggedToken = RawToken & {
 const tagRoles: readonly (readonly [string, Role])[] = [
   ['Negative', 'negation'],
   ['Value', 'number'],
+  ['Particle', 'adverb'],
   ['Pronoun', 'pronoun'],
   ['Possessive', 'determiner'],
   ['Determiner', 'determiner'],

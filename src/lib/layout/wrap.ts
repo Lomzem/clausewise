@@ -13,7 +13,21 @@ export type Span = {
 };
 
 const phraseRoles: ReadonlySet<Role> = new Set(['preposition', 'conjunction']);
+const bindsForward: ReadonlySet<Role> = new Set([
+  'preposition',
+  'conjunction',
+  'determiner'
+]);
 const clauseSeparators: ReadonlySet<string> = new Set([',', ';', ':']);
+
+const headWidths = (tokens: Tokens, { start, end }: Span): number[] => {
+  const widths = [0];
+  for (let index = start; index < end; index += 1) {
+    const space = index > start && tokens[index - 1]!.spaceAfter ? 1 : 0;
+    widths.push(widths.at(-1)! + space + tokens[index]!.text.length);
+  }
+  return widths;
+};
 
 export const wrapSpan = (
   tokens: Tokens,
@@ -23,19 +37,13 @@ export const wrapSpan = (
   continuation: Depth = deeper(span.depth)
 ): Span[] => {
   const { start, end } = span;
-  const widthTo = (cut: number): number => {
-    let width = 0;
-    for (let index = start; index < cut; index += 1) {
-      width += tokens[index]!.text.length;
-      if (index < cut - 1 && tokens[index]!.spaceAfter) width += 1;
-    }
-    return width;
-  };
-  if (widthTo(end) <= maxChars) return [span];
+  const widths = headWidths(tokens, span);
+  if (widths.at(-1)! <= maxChars) return [span];
 
   let firstSpace: number | undefined;
   let fittingSpace: number | undefined;
   let fittingPhrase: number | undefined;
+  let fittingClause: number | undefined;
   for (let cut = start + 1; cut < end; cut += 1) {
     const before = tokens[cut - 1]!;
     const closes =
@@ -44,16 +52,19 @@ export const wrapSpan = (
       (cut === end - 1 || tokens[cut]!.spaceAfter);
     if (!before.spaceAfter || closes) continue;
     firstSpace ??= cut;
-    if (widthTo(cut) > maxChars) break;
+    const width = widths[cut - start]!;
+    if (width > maxChars) break;
     fittingSpace = cut;
+    const afterSeparator = clauseSeparators.has(before.text);
+    if (afterSeparator && width * 2 >= maxChars) fittingClause = cut;
     if (
+      afterSeparator ||
       phraseRoles.has(roles[cut]!) ||
-      startsVerbGroup(tokens, cut) ||
-      clauseSeparators.has(before.text)
+      (startsVerbGroup(tokens, cut) && !bindsForward.has(roles[cut - 1]!))
     )
       fittingPhrase = cut;
   }
-  const cut = fittingPhrase ?? fittingSpace ?? firstSpace;
+  const cut = fittingClause ?? fittingPhrase ?? fittingSpace ?? firstSpace;
   if (cut === undefined) return [span];
   return [
     { depth: span.depth, start, end: cut },
