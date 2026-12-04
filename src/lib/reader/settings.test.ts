@@ -58,3 +58,41 @@ test('text size steps stop at the smallest and largest sizes', () => {
   expect(stepSize('base', -1)).toBe('base');
   expect(stepSize('3xl', 1)).toBe('3xl');
 });
+
+const storageWith = (entries: Record<string, string>) => {
+  const stored = new Map(Object.entries(entries));
+  useStorage(() => ({
+    getItem: (key) => stored.get(key) ?? null,
+    setItem: (key, value) => void stored.set(key, value)
+  }));
+};
+
+test.each([
+  ['Geist, the old default,', 'sans', 'mono'],
+  ['Literata', 'serif', 'serif']
+] as const)(
+  '%s saved before Geist Mono (%s) loads as %s and keeps the other choices',
+  (_, before, after) => {
+    const kept = {
+      size: 'xl',
+      spacing: 'loose',
+      width: 'wide',
+      colors: false
+    } as const;
+    storageWith({
+      'clausewise:reader-settings': JSON.stringify({ ...kept, font: before })
+    });
+    expect(loadSettings()).toEqual({ ...kept, font: after });
+  }
+);
+
+test('Geist chosen after the move stays Geist', () => {
+  storageWith({
+    'clausewise:reader-settings': JSON.stringify({
+      ...defaultSettings,
+      font: 'sans'
+    })
+  });
+  saveSettings({ ...defaultSettings, font: 'sans' });
+  expect(loadSettings().font).toBe('sans');
+});

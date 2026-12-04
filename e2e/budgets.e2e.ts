@@ -233,29 +233,18 @@ const routes: { readonly [T in Task]: Route } = {
     run: async (user) => {
       const { page } = user;
       await user.tap(button(page, 'Text settings'));
-      const smaller = sheet(page).getByRole('button', { name: 'Smaller text' });
-      while (
-        (await page.locator('[data-reader]').getAttribute('data-size')) !== 'lg'
-      )
-        await user.tap(smaller);
-      for (const name of ['Normal', 'Medium', 'Sans', 'On'])
-        await user.tap(sheet(page).getByRole('radio', { name, exact: true }));
+      await user.tap(sheet(page).getByRole('button', { name: 'Reset' }));
       await user.tap(sheet(page).getByRole('button', { name: 'Close' }));
       await expect(sheet(page)).toHaveCount(0);
-      await expect(page.locator('[data-reader]')).toHaveAttribute(
-        'data-size',
-        'lg'
-      );
-      const restored = await page.evaluate(() =>
-        localStorage.getItem('clausewise:reader-settings')
-      );
-      expect(JSON.parse(restored!)).toEqual({
-        size: 'lg',
-        spacing: 'normal',
-        width: 'medium',
-        font: 'sans',
-        colors: true
-      });
+      const reader = page.locator('[data-reader]');
+      for (const [name, value] of Object.entries({
+        'data-size': 'lg',
+        'data-spacing': 'normal',
+        'data-width': 'medium',
+        'data-font': 'mono',
+        'data-colors': 'on'
+      }))
+        await expect(reader).toHaveAttribute(name, value);
     }
   },
   'resume reading after a quick reload': {
@@ -320,7 +309,6 @@ const overBudget = new Set<Task>([
   'open a saved document after a long paste',
   'clear a typed link',
   'remove every saved document',
-  'reset text settings',
   'resume reading after a quick reload'
 ]);
 

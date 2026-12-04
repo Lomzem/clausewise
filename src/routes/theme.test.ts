@@ -78,3 +78,48 @@ test.each([
     }
   }
 );
+
+const TEXT_ON_SURFACE = [
+  ['foreground', 'background'],
+  ['muted-foreground', 'background'],
+  ['destructive', 'background'],
+  ['card-foreground', 'card'],
+  ['popover-foreground', 'popover'],
+  ['muted-foreground', 'muted'],
+  ['muted-foreground', 'popover'],
+  ['primary-foreground', 'primary'],
+  ['secondary-foreground', 'secondary'],
+  ['accent-foreground', 'accent'],
+  ['selected-foreground', 'selected'],
+  ['sidebar-foreground', 'sidebar'],
+  ['sidebar-primary-foreground', 'sidebar-primary'],
+  ['sidebar-accent-foreground', 'sidebar-accent']
+] as const;
+
+test.each([
+  ['light', ':root {'],
+  ['dark', '@media (prefers-color-scheme: dark) {']
+])(
+  'every text token in %s mode reaches WCAG AA on its surface',
+  (_, opening) => {
+    const theme = tokens(block(opening));
+    for (const [text, surface] of TEXT_ON_SURFACE)
+      expect(
+        contrast(theme.get(text)!, theme.get(surface)!),
+        `${text} on ${surface}`
+      ).toBeGreaterThanOrEqual(AA);
+  }
+);
+
+test.each([
+  ['light', ':root {'],
+  ['dark', '@media (prefers-color-scheme: dark) {']
+])(
+  'the selected option in %s mode stands 3:1 apart from the sheet',
+  (_, opening) => {
+    const theme = tokens(block(opening));
+    expect(
+      contrast(theme.get('selected')!, theme.get('popover')!)
+    ).toBeGreaterThanOrEqual(3);
+  }
+);
