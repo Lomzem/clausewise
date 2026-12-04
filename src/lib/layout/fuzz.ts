@@ -119,11 +119,14 @@ export const rebuild = (lines: readonly Line[]): string =>
     .map((token) => token.text + (token.spaceAfter ? ' ' : ''))
     .join('');
 
-export const overlongLineHasSpace = (
+const wordCount = (text: string): number =>
+  text.split(' ').filter((chunk) => /[\p{L}\p{N}]/u.test(chunk)).length;
+
+export const overlongLineWithManyWords = (
   lines: readonly Line[],
   maxChars: number
 ): boolean =>
   lines.some((line) => {
     const text = lineText(line);
-    return text.length > maxChars && text.includes(' ');
+    return text.length > maxChars && wordCount(text) > 1;
   });

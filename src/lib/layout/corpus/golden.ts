@@ -513,7 +513,7 @@ She owns the house
   },
   {
     id: 'wrap-at-latest-phrase-boundary',
-    tier: 'tracked',
+    tier: 'must',
     maxChars: 40,
     text: 'The quick brown fox jumped over the lazy dog in the garden behind the old house.',
     expected: layout`
@@ -524,7 +524,7 @@ The quick brown fox jumped
   },
   {
     id: 'wrap-keeps-long-word-whole',
-    tier: 'tracked',
+    tier: 'must',
     maxChars: 10,
     text: 'Antidisestablishmentarianism is long.',
     expected: layout`

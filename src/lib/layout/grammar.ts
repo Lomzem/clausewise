@@ -35,7 +35,8 @@ const continuesVerbGroup = (token: TaggedToken | undefined): boolean =>
   (auxiliaries.has(token.lower) ||
     token.lower === 'to' ||
     token.role === 'adverb' ||
-    token.role === 'negation');
+    token.role === 'negation' ||
+    token.gerund);
 
 export const startsVerbGroup = (tokens: Tokens, index: number): boolean =>
   tokens[index]?.role === 'verb' && !continuesVerbGroup(tokens[index - 1]);

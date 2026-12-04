@@ -5,6 +5,7 @@ import {
   fuzzSeed,
   maxCharsArbitrary,
   normalize,
+  overlongLineWithManyWords,
   paragraphArbitrary,
   rebuild
 } from './fuzz.ts';
@@ -25,6 +26,7 @@ describe('layoutParagraph is lossless', () => {
       fc.property(paragraphArbitrary, maxCharsArbitrary, (text, maxChars) => {
         const lines = layoutParagraph(text, { maxChars });
         expect(rebuild(lines)).toBe(normalize(text));
+        expect(overlongLineWithManyWords(lines, maxChars)).toBe(false);
         for (const line of lines) {
           expect(line.tokens.length).toBeGreaterThan(0);
           if (line.startsSentence) expect(line.depth).toBe(0);
