@@ -71,11 +71,40 @@ const supportedEncoding = (label: string | undefined) => {
 };
 
 const contentTypeCharset = (contentType: string) => {
-  for (const parameter of contentType.split(';').slice(1)) {
-    const [name = '', ...value] = parameter.split('=');
-    if (name.trimStart().toLowerCase() !== 'charset') continue;
-    const raw = value.join('=');
-    return raw.startsWith('"') ? raw.slice(1).split('"')[0] : raw.trim();
+  for (
+    let at = contentType.indexOf(';');
+    at !== -1 && at < contentType.length;
+  ) {
+    const nameEnd = contentType.slice(at + 1).search(/[;=]/);
+    const end = nameEnd === -1 ? contentType.length : at + 1 + nameEnd;
+    const name = contentType
+      .slice(at + 1, end)
+      .trim()
+      .toLowerCase();
+    if (contentType[end] !== '=') {
+      at = end;
+      continue;
+    }
+    let value = '';
+    let next = end + 1;
+    if (contentType[next] === '"') {
+      for (
+        next += 1;
+        next < contentType.length && contentType[next] !== '"';
+        next++
+      ) {
+        if (contentType[next] === '\\' && next + 1 < contentType.length) next++;
+        value += contentType[next];
+      }
+      const semicolon = contentType.indexOf(';', next);
+      next = semicolon === -1 ? contentType.length : semicolon;
+    } else {
+      const semicolon = contentType.indexOf(';', next);
+      next = semicolon === -1 ? contentType.length : semicolon;
+      value = contentType.slice(end + 1, next).trim();
+    }
+    if (name === 'charset') return value;
+    at = next;
   }
   return undefined;
 };
@@ -149,11 +178,21 @@ const prescanEncoding = (body: Uint8Array) => {
   return undefined;
 };
 
+const XML_DECLARATION =
+  /^<\?xml\s+version\s*=\s*(["'])[^"']*\1\s+encoding\s*=\s*(["'])([^"']*)\2/;
+
+const xmlDeclarationEncoding = (body: Uint8Array) =>
+  XML_DECLARATION.exec(
+    new TextDecoder('windows-1252').decode(body.subarray(0, PRESCAN_BYTES))
+  )?.[3];
+
 const decodeHtml = (body: Uint8Array, contentType: string) => {
   const encoding =
     bomEncoding(body) ??
     supportedEncoding(contentTypeCharset(contentType)) ??
-    prescanEncoding(body) ??
+    (mediaType(contentType) === 'application/xhtml+xml'
+      ? supportedEncoding(xmlDeclarationEncoding(body))
+      : prescanEncoding(body)) ??
     'utf-8';
   return new TextDecoder(encoding).decode(body);
 };

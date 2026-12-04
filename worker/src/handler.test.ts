@@ -67,6 +67,21 @@ const charsetCases: ReadonlyArray<
     'café'
   ],
   [
+    'a charset only inside a quoted parameter value',
+    'text/html; profile="a;charset=utf-8"; charset=windows-1252',
+    [...ascii('caf'), E_ACUTE_LATIN1],
+    'café'
+  ],
+  [
+    'the XML declaration of an XHTML page',
+    'application/xhtml+xml',
+    [
+      ...ascii('<?xml version="1.0" encoding="ISO-8859-1"?><p>caf'),
+      E_ACUTE_LATIN1
+    ],
+    '<?xml version="1.0" encoding="ISO-8859-1"?><p>café'
+  ],
+  [
     'a quoted Content-Type charset',
     'text/html; charset="windows-1252"',
     [...ascii('caf'), E_ACUTE_LATIN1],
