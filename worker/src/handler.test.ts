@@ -61,6 +61,18 @@ const charsetCases: ReadonlyArray<
     'café'
   ],
   [
+    'the exact charset parameter of Content-Type',
+    'text/html; x-charset=windows-1252; charset=utf-8',
+    [...ascii('caf'), ...E_ACUTE_UTF8],
+    'café'
+  ],
+  [
+    'a quoted Content-Type charset',
+    'text/html; charset="windows-1252"',
+    [...ascii('caf'), E_ACUTE_LATIN1],
+    'café'
+  ],
+  [
     'a UTF-8 BOM over the Content-Type charset',
     'text/html; charset=windows-1252',
     [0xef, 0xbb, 0xbf, ...ascii('caf'), ...E_ACUTE_UTF8],

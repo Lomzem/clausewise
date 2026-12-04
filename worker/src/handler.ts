@@ -74,6 +74,16 @@ const charsetParameter = (value: string) =>
     ?.slice(1)
     .find((group) => group !== undefined);
 
+const contentTypeCharset = (contentType: string) => {
+  for (const parameter of contentType.split(';').slice(1)) {
+    const [name = '', ...value] = parameter.split('=');
+    if (name.trimStart().toLowerCase() !== 'charset') continue;
+    const raw = value.join('=');
+    return raw.startsWith('"') ? raw.slice(1).split('"')[0] : raw.trim();
+  }
+  return undefined;
+};
+
 const bomEncoding = (body: Uint8Array) =>
   BYTE_ORDER_MARKS.find(([bom]) =>
     bom.every((byte, index) => body[index] === byte)
@@ -111,7 +121,7 @@ const prescanEncoding = (body: Uint8Array) => {
 const decodeHtml = (body: Uint8Array, contentType: string) => {
   const encoding =
     bomEncoding(body) ??
-    supportedEncoding(charsetParameter(contentType)) ??
+    supportedEncoding(contentTypeCharset(contentType)) ??
     prescanEncoding(body) ??
     'utf-8';
   return new TextDecoder(encoding).decode(body);
