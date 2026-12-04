@@ -24,13 +24,15 @@
     "check:sw": "tsc -p src/service-worker --noEmit",
     "test": "bun test",
     "test:e2e": "playwright test",
+    "test:layout": "bun test ./src/lib/layout/layout.verify.ts && bun run layout:size && bun run layout:sample src/lib/layout/corpus/chapter-scandal-in-bohemia.txt",
     "test:e2e:container": "bun scripts/e2e-container.ts",
     "icons": "bun scripts/icons.ts",
     "layout:report": "bun scripts/layout-report.ts",
     "layout:sample": "bun scripts/layout-sample.ts",
+    "layout:size": "bun scripts/layout-size.ts",
     "ci": "svelte-kit sync && bun run --parallel --no-exit-on-error format:check lint check:types check:sw test",
-    "verify": "bun run ci && bun run build && bun run test:e2e",
-    "verify:container": "bun run ci && bun run build && bun run test:e2e:container"
+    "verify": "bun run ci && bun run test:layout && bun run build && bun run test:e2e",
+    "verify:container": "bun run ci && bun run test:layout && bun run build && bun run test:e2e:container"
   },
   "dependencies": {
     "compromise": "14.21.0",

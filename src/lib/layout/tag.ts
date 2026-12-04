@@ -14,6 +14,17 @@ export type TaggedToken = RawToken & {
   readonly gerund: boolean;
 };
 
+const skip = (): void => undefined;
+nlp.plugin({
+  compute: {
+    alias: skip,
+    freeze: skip,
+    id: skip,
+    machine: skip,
+    typeahead: skip
+  }
+});
+
 const tagRoles: readonly (readonly [string, Role])[] = [
   ['Negative', 'negation'],
   ['Value', 'number'],

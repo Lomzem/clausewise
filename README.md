@@ -15,12 +15,14 @@ bun run dev
 
 ## Checks
 
-| Command                    | What it runs                                                                                                       | Budget                            |
-| -------------------------- | ------------------------------------------------------------------------------------------------------------------ | --------------------------------- |
-| `bun run ci`               | Fast lane: oxfmt check, ESLint with @shadcn/lint, svelte-check, service worker type check, `bun test`, in parallel | 10 s, enforced in CI and pre-push |
-| `bun run verify`           | Comprehensive lane: the fast lane, `vite build`, and the Playwright WebKit iPhone e2e suite                        | 5 min in CI                       |
-| `bun run verify:container` | The comprehensive lane, with e2e in the Playwright Docker image, for hosts without WebKit's Ubuntu libraries       |                                   |
-| `bun run format`           | Format every file with oxfmt                                                                                       |                                   |
+| Command                        | What it runs                                                                                                                                  | Budget                            |
+| ------------------------------ | --------------------------------------------------------------------------------------------------------------------------------------------- | --------------------------------- |
+| `bun run ci`                   | Fast lane: oxfmt check, ESLint with @shadcn/lint, svelte-check, service worker type check, `bun test`, in parallel                            | 10 s, enforced in CI and pre-push |
+| `bun run verify`               | Comprehensive lane: the fast lane, the layout performance, fuzz, and chapter checks, `vite build`, and the Playwright WebKit iPhone e2e suite | 5 min in CI                       |
+| `bun run layout:report`        | Exact-match rate of the layout engine against the golden corpus, with a diff of each miss                                                     |                                   |
+| `bun run layout:sample <file>` | Print a text file as indented clause rows                                                                                                     |                                   |
+| `bun run verify:container`     | The comprehensive lane, with e2e in the Playwright Docker image, for hosts without WebKit's Ubuntu libraries                                  |                                   |
+| `bun run format`               | Format every file with oxfmt                                                                                                                  |                                   |
 
 To build for GitHub Pages locally, set `BASE_PATH=/clausewise` for both `bun run build` and `bun run test:e2e`.
 
