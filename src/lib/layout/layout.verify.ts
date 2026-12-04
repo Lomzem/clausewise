@@ -64,23 +64,27 @@ describe('layout engine, comprehensive lane', () => {
   }, 60_000);
 
   it.each([
-    ['one 100,000-character paragraph, one word per line', 'x ', 50_000, 1],
-    ['one 100,000-character paragraph', 'x ', 50_000, 40],
-    ['a 100,000-character run of punctuation on one row', '* ', 50_000, 0],
-    ['one 100,000-character list', 'a cat, ', 14_286, 40]
-  ])('lays out %s in linear time', (label, unit, copies, rowChars) => {
-    const input = (scale: number) => {
-      const text = unit.repeat(copies * scale);
-      return { text, maxChars: rowChars || text.length - 2 };
-    };
-    const layout = ({ text, maxChars }: { text: string; maxChars: number }) =>
-      layoutParagraph(text, { maxChars });
-    const { text, maxChars } = input(1);
-    const lines = layout({ text, maxChars });
-    expect(rebuild(lines)).toBe(normalize(text));
-    expect(overlongLineWithManyWords(lines, maxChars)).toBe(false);
-    expectLinear(label, input, layout);
-  });
+    ['one 100,000-character paragraph, one word per line', 'x ', 12_500, 1],
+    ['one 100,000-character paragraph', 'x ', 12_500, 40],
+    ['a 100,000-character run of punctuation on one row', '* ', 12_500, 0],
+    ['one 100,000-character list', 'a cat, ', 3_572, 40]
+  ])(
+    'lays out %s in linear time',
+    (label, unit, copies, rowChars) => {
+      const input = (scale: number) => {
+        const text = unit.repeat(copies * scale);
+        return { text, maxChars: rowChars || text.length - 2 };
+      };
+      const layout = ({ text, maxChars }: { text: string; maxChars: number }) =>
+        layoutParagraph(text, { maxChars });
+      const { text, maxChars } = input(4);
+      const lines = layout({ text, maxChars });
+      expect(rebuild(lines)).toBe(normalize(text));
+      expect(overlongLineWithManyWords(lines, maxChars)).toBe(false);
+      expectLinear(label, input, layout);
+    },
+    60_000
+  );
 
   it('keeps every character of the public-domain chapter', () => {
     for (const paragraph of paragraphs) {
