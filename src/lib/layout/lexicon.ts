@@ -67,3 +67,10 @@ export const closingPunctuation = words(`. , ; : ! ? ) ] " ” ’ ' … ...`);
 export const sentenceEnders = words(`. ! ? … ...`);
 
 export const dashes = words(`— ― --`);
+
+export const indefinitePronouns = words(`
+  someone somebody something anyone anybody anything everyone everybody
+  everything nobody whoever whatever
+`);
+
+export const timeAdverbs = words(`today yesterday tomorrow tonight`);
