@@ -35,6 +35,10 @@ const blocked = [
   'http://metadata.google.internal/',
   'http://router.home.arpa/',
   'http://intranet/',
+  'http://localhost../',
+  'http://foo.localhost../',
+  'http://intranet../',
+  'http://127.0.0.1../',
   'http://127.0.0.1/',
   'http://127.1/',
   'http://0x7f.1/',
@@ -62,7 +66,8 @@ const blocked = [
   'http://[fe80::1]/',
   'http://[ff02::1]/',
   `https://${WORKER_HOST}/?url=x`,
-  `https://${WORKER_HOST.toUpperCase()}./`
+  `https://${WORKER_HOST.toUpperCase()}./`,
+  `https://${WORKER_HOST}../`
 ];
 
 describe('checkUrl', () => {

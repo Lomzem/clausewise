@@ -68,8 +68,10 @@ const inRanges = (
     return address >> shift === parse(base) >> shift;
   });
 
+const withoutTrailingDots = (host: string) => host.replace(/\.+$/, '');
+
 const hostProblem = (rawHost: string, workerHost: string): string | null => {
-  const host = rawHost.replace(/\.$/, '');
+  const host = withoutTrailingDots(rawHost);
   if (host.startsWith('[')) {
     const address = ipv6ToBigInt(host.slice(1, -1));
     return inRanges(address, 128n, BLOCKED_IPV6, ipv6ToBigInt)
@@ -85,7 +87,7 @@ const hostProblem = (rawHost: string, workerHost: string): string | null => {
     return 'The host is a local name';
   }
   if (!host.includes('.')) return 'The host is not a public domain name';
-  if (host === workerHost.replace(/\.$/, '')) return 'The host is this proxy';
+  if (host === withoutTrailingDots(workerHost)) return 'The host is this proxy';
   return null;
 };
 
