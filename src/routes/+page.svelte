@@ -331,7 +331,9 @@
         {#each listed as listing (listing.key)}
           <li class="grid">
             <Button variant="ghost" size="lg" onclick={() => reopen(listing)}
-              ><span class="w-full truncate text-start">{listing.title}</span
+              ><span
+                class="line-clamp-2 w-full text-start leading-tight wrap-break-word whitespace-normal"
+                >{listing.title}</span
               ><ChevronRightIcon class="text-muted-foreground" /></Button
             >
           </li>

@@ -33,6 +33,10 @@ const TERM_URL = 'https://en.wikipedia.org/wiki/Term';
 const PHRASE = ARTICLE.replaceAll('Clause', 'Phrase');
 const WORKER = 'https://clausewise-fetch.lawjaylee1.workers.dev/';
 const CHOICES = ['Paste text', 'Open link', 'Choose file'];
+const LONG_TITLES = [
+  'The Adventure of the Speckled Band and Other Stories, Part One',
+  'The Adventure of the Speckled Band and Other Stories, Part Two'
+];
 const NOTES = {
   rain: 'When the rain stopped, the children ran into the garden.',
   letter: 'She did not answer the letter that arrived on Monday.',
@@ -691,6 +695,45 @@ test('when the Undo toast closes by itself, focus goes to the import controls', 
   await expect(undo).toBeFocused();
   await expect(undo).toBeHidden({ timeout: 8_000 });
   await expect(page.getByRole('button', { name: 'Paste text' })).toBeFocused();
+});
+
+test('long titles wrap so two documents that differ only at the end look different', async ({
+  page
+}) => {
+  const [first, second] = LONG_TITLES as [string, string];
+  await openText(page, `${first}.txt`, NOTES.rain);
+  await close(page);
+  await openText(page, `${second}.txt`, NOTES.letter);
+  await close(page);
+  const rows = library(page).getByRole('button');
+  await expect(rows).toHaveText([second, first]);
+  await expectTapTargets(rows);
+  for (const row of await rows.all()) {
+    const title = row.locator('span');
+    const fits = await title.evaluate(
+      (element) =>
+        element.scrollWidth <= element.clientWidth &&
+        element.scrollHeight <= element.clientHeight
+    );
+    expect(fits, `${await title.textContent()} shows in full`).toBe(true);
+    const [rowBox, titleBox, chevronBox] = await Promise.all([
+      row.boundingBox(),
+      title.boundingBox(),
+      row.locator('svg').boundingBox()
+    ]);
+    expect(titleBox!.height).toBeGreaterThan(20);
+    expect(chevronBox!.x + chevronBox!.width).toBeLessThanOrEqual(
+      rowBox!.x + rowBox!.width
+    );
+    expect(
+      Math.abs(
+        chevronBox!.y +
+          chevronBox!.height / 2 -
+          (rowBox!.y + rowBox!.height / 2)
+      )
+    ).toBeLessThanOrEqual(1);
+  }
+  await shot(page, 'library-long-titles-light');
 });
 
 for (const scheme of ['light', 'dark'] as const) {
