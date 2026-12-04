@@ -7,6 +7,7 @@ import { FetchFailed, NotAnArticle, TooLarge } from './errors';
 import { readCapped } from './stream';
 
 const DIRECT_TIMEOUT_MS = 8_000;
+const WORKER_TIMEOUT_MS = 15_000;
 const MAX_PAGE_BYTES = 5 * 1024 * 1024;
 const HTML_TYPES = new Set(['text/html', 'application/xhtml+xml']);
 
@@ -48,6 +49,17 @@ const mediaType = (response: Response) =>
 const discardBody = (response: Response) =>
   Effect.ignore(Effect.tryPromise(async () => response.body?.cancel()));
 
+const CHARSET = /;\s*charset\s*=\s*"?([^";\s]+)/i;
+
+const decoderFor = (response: Response) => {
+  const label = CHARSET.exec(response.headers.get('Content-Type') ?? '')?.[1];
+  try {
+    return new TextDecoder(label);
+  } catch {
+    return new TextDecoder();
+  }
+};
+
 const readHtml = <E>(response: Response, onError: () => E) =>
   Effect.gen(function* () {
     if (response.body === null) return '';
@@ -57,7 +69,7 @@ const readHtml = <E>(response: Response, onError: () => E) =>
       catch: onError
     });
     if (bytes === undefined) return yield* tooLarge();
-    return new TextDecoder().decode(bytes);
+    return decoderFor(response).decode(bytes);
   });
 
 const fetchThroughWorker = (url: URL): Effect.Effect<Page, PageError> =>
@@ -65,7 +77,13 @@ const fetchThroughWorker = (url: URL): Effect.Effect<Page, PageError> =>
     const proxy = new URL(PUBLIC_FETCH_PROXY);
     proxy.searchParams.set('url', url.href);
     const response = yield* Effect.tryPromise({
-      try: (signal) => fetch(proxy, { signal }),
+      try: (signal) =>
+        fetch(proxy, {
+          signal: AbortSignal.any([
+            signal,
+            AbortSignal.timeout(WORKER_TIMEOUT_MS)
+          ])
+        }),
       catch: unreachable
     });
     if (!response.ok) {

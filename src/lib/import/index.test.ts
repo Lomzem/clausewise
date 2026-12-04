@@ -201,6 +201,49 @@ describe('EPUB', () => {
     ]);
   });
 
+  test('finds a package document whose full-path is percent-encoded', async () => {
+    const epub = zip([
+      MIMETYPE,
+      {
+        name: 'META-INF/container.xml',
+        data: `<?xml version="1.0"?>
+<container version="1.0" xmlns="urn:oasis:names:tc:opendocument:xmlns:container">
+  <rootfiles><rootfile full-path="OEBPS/My%20Book.opf" media-type="application/oebps-package+xml"/></rootfiles>
+</container>`
+      },
+      {
+        ...packageDocument('Spaced', [{ id: 'one', href: 'one.xhtml' }]),
+        name: 'OEBPS/My Book.opf'
+      },
+      chapter('OEBPS/one.xhtml', 'One', 'Text.')
+    ]);
+    const doc = await Effect.runPromise(
+      importSource(file(epub, 'spaced.epub'))
+    );
+    expect(doc.sections).toEqual([{ title: 'One', paragraphs: ['Text.'] }]);
+  });
+
+  test('keeps a chapter that holds only a heading', async () => {
+    const epub = zip([
+      MIMETYPE,
+      CONTAINER,
+      packageDocument('Parts', [
+        { id: 'part', href: 'part.xhtml' },
+        { id: 'one', href: 'one.xhtml' }
+      ]),
+      {
+        name: 'OEBPS/part.xhtml',
+        data: '<?xml version="1.0"?><html xmlns="http://www.w3.org/1999/xhtml"><body><h1>Part Two</h1></body></html>'
+      },
+      chapter('OEBPS/one.xhtml', 'One', 'Text.')
+    ]);
+    const doc = await Effect.runPromise(importSource(file(epub, 'parts.epub')));
+    expect(doc.sections).toEqual([
+      { title: 'Part Two', paragraphs: [] },
+      { title: 'One', paragraphs: ['Text.'] }
+    ]);
+  });
+
   test('fails with MalformedEpub when a manifest href has a broken percent escape', async () => {
     const epub = zip([
       MIMETYPE,
@@ -268,6 +311,27 @@ describe('link', () => {
     expect(doc.title).toBe('Library vote');
     expect(doc.sections[0]?.paragraphs).toEqual(Array(4).fill(PARAGRAPH));
     expect(requested).toEqual([ARTICLE]);
+  });
+
+  test('decodes a direct page in the charset it declares', async () => {
+    const bytes = Uint8Array.from(
+      [
+        ...articleHtml.replace(
+          'Library vote</h1>',
+          'Library vote</h1><p>Caf\u00e9 owners voted for the library and the new reading room.</p>'
+        )
+      ].map((character) => character.charCodeAt(0))
+    );
+    route = (url) =>
+      url.href === ARTICLE
+        ? new Response(bytes, {
+            headers: { 'Content-Type': 'text/html; charset=windows-1252' }
+          })
+        : corsBlocked();
+    const doc = await Effect.runPromise(importSource(link));
+    expect(doc.sections[0]?.paragraphs[0]).toBe(
+      'Caf\u00e9 owners voted for the library and the new reading room.'
+    );
   });
 
   test('stops at a direct error status without asking the Worker', async () => {

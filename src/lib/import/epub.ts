@@ -111,7 +111,11 @@ const readPackage = (entries: Entries) =>
       'full-path'
     );
     if (!opfPath) return yield* malformed();
-    const opf = yield* readXml(entries, opfPath);
+    const opfEntry = yield* Effect.try({
+      try: () => decodeURIComponent(opfPath),
+      catch: malformed
+    });
+    const opf = yield* readXml(entries, opfEntry);
     const manifest = new Map<string, ManifestItem>(
       elementsByName(opf, 'item').map((item) => [
         item.getAttribute('id') ?? '',
@@ -144,7 +148,7 @@ const sectionOf = (markup: string): Section | undefined => {
   const paragraphs = blocks
     .filter((block) => block !== heading)
     .map((block) => block.text);
-  if (paragraphs.length === 0) return undefined;
+  if (heading === undefined && paragraphs.length === 0) return undefined;
   return { title: heading?.text, paragraphs };
 };
 
