@@ -53,8 +53,9 @@ const SHEET_TEXT = [
   'Medium',
   'Wide',
   'Font',
-  'Sans',
-  'Serif',
+  'Geist Mono',
+  'Geist',
+  'Literata',
   'Word colors',
   'On',
   'Off',
@@ -571,7 +572,7 @@ for (const [orientation, size] of [
     ).toBeInViewport();
     await expectVisibleTapTarget(sheet.getByRole('button', { name: 'Close' }));
     const controls = sheet.locator('button, [data-slot="toggle-group-item"]');
-    expect(await controls.count()).toBe(13);
+    expect(await controls.count()).toBe(14);
     for (const control of await controls.all()) {
       await control.scrollIntoViewIfNeeded();
       await expectVisibleTapTarget(control);
@@ -615,8 +616,9 @@ test('in landscape, a tap on any settings control at the edge of the scrolled sh
     'Narrow',
     'Wide',
     'Medium',
-    'Serif',
-    'Sans',
+    'Literata',
+    'Geist',
+    'Geist Mono',
     'Off',
     'On'
   ]) {
@@ -649,6 +651,7 @@ test('the settings sheet changes type live, keeps the reading place, and remembe
   const columnWidth = () =>
     paragraph.evaluate((element) => element.getBoundingClientRect().width);
 
+  expect(await style('fontFamily')).toContain('Geist Mono');
   const size = Number.parseFloat(await style('fontSize'));
   const place = await firstVisibleCharacter(page);
   const longest = await longestRow(page);
@@ -667,8 +670,8 @@ test('the settings sheet changes type live, keeps the reading place, and remembe
   await sheet.getByRole('radio', { name: 'Narrow' }).click();
   expect(await columnWidth()).toBeLessThan(width);
 
-  await sheet.getByRole('radio', { name: 'Serif' }).click();
-  expect(await style('fontFamily')).not.toContain('Geist');
+  await sheet.getByRole('radio', { name: 'Literata' }).click();
+  expect(await style('fontFamily')).toContain('Literata');
 
   await sheet.getByRole('radio', { name: 'Off' }).click();
   const noun = article(page).locator('[data-role="noun"]').first();
@@ -698,6 +701,68 @@ test('the settings sheet changes type live, keeps the reading place, and remembe
   );
 });
 
+test('Reset appears once a setting changes, restores every default, and Undo brings the choices back', async ({
+  page
+}) => {
+  await openText(page, 'rain.txt', SHORT);
+  const sheet = await openSettings(page);
+  const reset = sheet.getByRole('button', { name: 'Reset' });
+  const undo = sheet.getByRole('button', { name: 'Undo' });
+  await expect(reset).toHaveCount(0);
+
+  await sheet.getByRole('button', { name: 'Larger text' }).click();
+  await sheet.getByRole('radio', { name: 'Loose' }).click();
+  await sheet.getByRole('radio', { name: 'Literata' }).click();
+  await sheet.getByRole('radio', { name: 'Off' }).click();
+  expect(await visibleLines(sheet)).toEqual([
+    'Text settings',
+    'Reset',
+    ...SHEET_TEXT.slice(1)
+  ]);
+  await expectVisibleTapTarget(reset);
+  const reader = page.locator('[data-reader]');
+  const chosen = {
+    'data-size': 'xl',
+    'data-spacing': 'loose',
+    'data-width': 'medium',
+    'data-font': 'serif',
+    'data-colors': 'off'
+  };
+  const defaults = {
+    'data-size': 'lg',
+    'data-spacing': 'normal',
+    'data-width': 'medium',
+    'data-font': 'mono',
+    'data-colors': 'on'
+  };
+  const shown = () =>
+    reader.evaluate((element) =>
+      Object.fromEntries(
+        [
+          'data-size',
+          'data-spacing',
+          'data-width',
+          'data-font',
+          'data-colors'
+        ].map((name) => [name, element.getAttribute(name)])
+      )
+    );
+  expect(await shown()).toEqual(chosen);
+
+  await reset.click();
+  expect(await shown()).toEqual(defaults);
+  await expect(reset).toHaveCount(0);
+  await undo.click();
+  expect(await shown()).toEqual(chosen);
+  await expect(undo).toHaveCount(0);
+  await expect(reset).toBeVisible();
+
+  await reset.click();
+  await sheet.getByRole('button', { name: 'Close' }).click();
+  await openText(page, 'rain.txt', SHORT);
+  expect(await shown()).toEqual(defaults);
+});
+
 test('the reader works and its settings apply when storage throws', async ({
   page
 }) => {
@@ -711,12 +776,12 @@ test('the reader works and its settings apply when storage throws', async ({
   await openText(page, 'rain.txt', SHORT);
   await laidOut(page);
   const sheet = await openSettings(page);
-  await sheet.getByRole('radio', { name: 'Serif' }).click();
+  await sheet.getByRole('radio', { name: 'Literata' }).click();
   expect(
     await paragraphs(page)
       .first()
       .evaluate((element) => getComputedStyle(element).fontFamily)
-  ).not.toContain('Geist');
+  ).toContain('Literata');
 });
 
 for (const scheme of ['light', 'dark'] as const) {
@@ -740,7 +805,7 @@ for (const scheme of ['light', 'dark'] as const) {
       await shot(page, `reader-colors-off-${scheme}`);
 
       await openSettings(page);
-      await sheet.getByRole('radio', { name: 'On' }).click();
+      await sheet.getByRole('radio', { name: 'On', exact: true }).click();
       await sheet.getByRole('button', { name: 'Larger text' }).click();
       await sheet.getByRole('button', { name: 'Larger text' }).click();
       await sheet.getByRole('button', { name: 'Close' }).click();

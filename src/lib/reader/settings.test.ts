@@ -58,3 +58,51 @@ test('text size steps stop at the smallest and largest sizes', () => {
   expect(stepSize('base', -1)).toBe('base');
   expect(stepSize('3xl', 1)).toBe('3xl');
 });
+
+const storageWith = (entries: Record<string, string>) => {
+  const stored = new Map(Object.entries(entries));
+  useStorage(() => ({
+    getItem: (key) => stored.get(key) ?? null,
+    setItem: (key, value) => void stored.set(key, value)
+  }));
+};
+
+test('settings saved before Geist Mono read in Geist Mono and keep the other choices', () => {
+  storageWith({
+    'clausewise:reader-settings': JSON.stringify({
+      size: 'xl',
+      spacing: 'loose',
+      width: 'wide',
+      font: 'sans',
+      colors: false
+    })
+  });
+  expect(loadSettings()).toEqual({
+    size: 'xl',
+    spacing: 'loose',
+    width: 'wide',
+    font: 'mono',
+    colors: false
+  });
+});
+
+test('a serif font chosen before Geist Mono stays the serif font', () => {
+  storageWith({
+    'clausewise:reader-settings': JSON.stringify({
+      ...defaultSettings,
+      font: 'serif'
+    })
+  });
+  expect(loadSettings().font).toBe('serif');
+});
+
+test('Geist chosen after the move stays Geist', () => {
+  storageWith({
+    'clausewise:reader-settings': JSON.stringify({
+      ...defaultSettings,
+      font: 'sans'
+    })
+  });
+  saveSettings({ ...defaultSettings, font: 'sans' });
+  expect(loadSettings().font).toBe('sans');
+});

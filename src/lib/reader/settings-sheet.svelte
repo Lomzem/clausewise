@@ -7,7 +7,9 @@
   import * as ToggleGroup from '#lib/components/ui/toggle-group/index.js';
   import {
     columnWidths,
+    defaultSettings,
     fonts,
+    isDefault,
     lineSpacings,
     member,
     stepSize,
@@ -21,11 +23,23 @@
   }: { settings: Settings; onchange: (next: Settings) => void } = $props();
 
   const id = $props.id();
-  const set = (patch: Partial<Settings>) => onchange({ ...settings, ...patch });
+  let beforeReset = $state<Settings>();
+  const set = (patch: Partial<Settings>) => {
+    beforeReset = undefined;
+    onchange({ ...settings, ...patch });
+  };
+  const reset = () => {
+    beforeReset = settings;
+    onchange(defaultSettings);
+  };
+  const undoReset = () => {
+    if (beforeReset !== undefined) onchange(beforeReset);
+    beforeReset = undefined;
+  };
   const colorChoices = ['on', 'off'] as const;
 </script>
 
-<Sheet.Root>
+<Sheet.Root onOpenChange={() => (beforeReset = undefined)}>
   <Sheet.Trigger>
     {#snippet child({ props })}
       <Button
@@ -40,9 +54,16 @@
   </Sheet.Trigger>
   <Sheet.Content side="bottom">
     <div class="flex max-h-dvh flex-col gap-4">
-      <Sheet.Header>
-        <Sheet.Title>Text settings</Sheet.Title>
-      </Sheet.Header>
+      <div class="flex items-center justify-between gap-2 pe-14">
+        <Sheet.Header>
+          <Sheet.Title>Text settings</Sheet.Title>
+        </Sheet.Header>
+        {#if beforeReset !== undefined}
+          <Button variant="ghost" size="lg" onclick={undoReset}>Undo</Button>
+        {:else if !isDefault(settings)}
+          <Button variant="ghost" size="lg" onclick={reset}>Reset</Button>
+        {/if}
+      </div>
       <div class="grid min-h-0 gap-3 overflow-y-auto px-4 pb-6">
         <div class="flex items-center justify-between gap-4">
           <span id="{id}-size">Text size</span>
@@ -122,8 +143,15 @@
               }
             }
           >
-            <ToggleGroup.Item value="sans">Sans</ToggleGroup.Item>
-            <ToggleGroup.Item value="serif">Serif</ToggleGroup.Item>
+            <ToggleGroup.Item value="mono"
+              ><span class="font-mono">Geist Mono</span></ToggleGroup.Item
+            >
+            <ToggleGroup.Item value="sans"
+              ><span class="font-sans">Geist</span></ToggleGroup.Item
+            >
+            <ToggleGroup.Item value="serif"
+              ><span class="font-serif">Literata</span></ToggleGroup.Item
+            >
           </ToggleGroup.Root>
         </div>
         <div class="flex items-center justify-between gap-4">

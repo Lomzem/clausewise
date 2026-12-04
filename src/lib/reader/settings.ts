@@ -1,7 +1,7 @@
 export const textSizes = ['base', 'lg', 'xl', '2xl', '3xl'] as const;
 export const lineSpacings = ['tight', 'normal', 'loose'] as const;
 export const columnWidths = ['narrow', 'medium', 'wide'] as const;
-export const fonts = ['sans', 'serif'] as const;
+export const fonts = ['mono', 'sans', 'serif'] as const;
 
 export type TextSize = (typeof textSizes)[number];
 export type LineSpacing = (typeof lineSpacings)[number];
@@ -20,11 +20,12 @@ export const defaultSettings: Settings = {
   size: 'lg',
   spacing: 'normal',
   width: 'medium',
-  font: 'sans',
+  font: 'mono',
   colors: true
 };
 
-const STORAGE_KEY = 'clausewise:reader-settings';
+const STORAGE_KEY = 'clausewise:reader-settings:2';
+const BEFORE_MONO_KEY = 'clausewise:reader-settings';
 
 export const member = <T extends string>(
   options: readonly T[],
@@ -54,14 +55,28 @@ export const parseSettings = (raw: unknown): Settings => {
   };
 };
 
+const beforeMono = (stored: string) => {
+  const settings = parseSettings(JSON.parse(stored));
+  return settings.font === 'sans'
+    ? { ...settings, font: defaultSettings.font }
+    : settings;
+};
+
 export const loadSettings = (): Settings => {
   try {
     const stored = localStorage.getItem(STORAGE_KEY);
-    return parseSettings(stored === null ? null : JSON.parse(stored));
+    if (stored !== null) return parseSettings(JSON.parse(stored));
+    const earlier = localStorage.getItem(BEFORE_MONO_KEY);
+    return earlier === null ? defaultSettings : beforeMono(earlier);
   } catch {
     return defaultSettings;
   }
 };
+
+export const isDefault = (settings: Settings): boolean =>
+  (Object.keys(defaultSettings) as (keyof Settings)[]).every(
+    (field) => settings[field] === defaultSettings[field]
+  );
 
 export const saveSettings = (settings: Settings): void => {
   try {
