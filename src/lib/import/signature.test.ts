@@ -61,3 +61,9 @@ test('rejects a stored mimetype that only starts with the EPUB type', () => {
   const padded = { ...MIMETYPE, data: 'application/epub+zip with extra text' };
   expect(detectFormat(zip([padded, chapter]))).toBeUndefined();
 });
+
+test('rejects a stored mimetype whose size is not exactly the EPUB type', () => {
+  const chapter = { name: 'OEBPS/a.xhtml', data: '<html/>' };
+  const disguised = { ...MIMETYPE, data: 'application/epub+zipPK and more' };
+  expect(detectFormat(zip([disguised, chapter]))).toBeUndefined();
+});
