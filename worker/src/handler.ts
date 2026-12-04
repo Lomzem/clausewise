@@ -55,10 +55,11 @@ const BYTE_ORDER_MARKS: ReadonlyArray<readonly [number[], string]> = [
   [[0xff, 0xfe], 'utf-16le']
 ];
 const PRESCAN_BYTES = 1024;
-const COMMENT = /<!--[\s\S]*?(?<=--)>|<!--[\s\S]*/g;
-const META_TAG = /<meta[\s/]([^>]*)/gi;
-const ATTRIBUTE = /([^\s"'>/=]+)(?:\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s>]+)))?/g;
-const CHARSET_PARAMETER = /charset\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s;"']+))/i;
+const META_START = /<meta[\t\n\f\r /]/iy;
+const TAG_START = /<\/?[a-z][^\t\n\f\r >]*/iy;
+const ATTRIBUTE =
+  /[\t\n\f\r /]*(?:([^\t\n\f\r />][^\t\n\f\r /=>]*)(?:[\t\n\f\r ]*=[\t\n\f\r ]*(?:"([^"]*)"?|'([^']*)'?|([^\t\n\f\r >]*)))?)?/y;
+const META_CHARSET = /charset\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s;"']+))/i;
 
 const supportedEncoding = (label: string | undefined) => {
   if (label === undefined) return undefined;
@@ -68,11 +69,6 @@ const supportedEncoding = (label: string | undefined) => {
     return undefined;
   }
 };
-
-const charsetParameter = (value: string) =>
-  CHARSET_PARAMETER.exec(value)
-    ?.slice(1)
-    .find((group) => group !== undefined);
 
 const contentTypeCharset = (contentType: string) => {
   for (const parameter of contentType.split(';').slice(1)) {
@@ -89,30 +85,65 @@ const bomEncoding = (body: Uint8Array) =>
     bom.every((byte, index) => body[index] === byte)
   )?.[1];
 
-const metaCharset = (attributes: string) => {
+const matchAt = (pattern: RegExp, text: string, at: number) => {
+  pattern.lastIndex = at;
+  return pattern.exec(text);
+};
+
+const readAttributes = (head: string, from: number) => {
   const values = new Map<string, string>();
-  for (const [, name = '', ...value] of attributes.matchAll(ATTRIBUTE)) {
+  for (let at = from; ;) {
+    const match = matchAt(ATTRIBUTE, head, at);
+    if (match === null) return undefined;
+    at += match[0].length;
+    if (at >= head.length) return undefined;
+    const [, name, ...value] = match;
+    if (name === undefined) return { values, end: at + 1 };
     const key = name.toLowerCase();
     if (!values.has(key)) {
       values.set(key, value.find((part) => part !== undefined) ?? '');
     }
   }
+};
+
+const metaCharset = (values: Map<string, string>) => {
   const charset = values.get('charset');
   if (charset !== undefined) return charset;
   if (values.get('http-equiv')?.toLowerCase() !== 'content-type') {
     return undefined;
   }
-  return charsetParameter(values.get('content') ?? '');
+  return META_CHARSET.exec(values.get('content') ?? '')
+    ?.slice(1)
+    .find((group) => group !== undefined);
 };
 
 const prescanEncoding = (body: Uint8Array) => {
-  const head = new TextDecoder('windows-1252')
-    .decode(body.subarray(0, PRESCAN_BYTES))
-    .replace(COMMENT, '');
-  for (const [, attributes = ''] of head.matchAll(META_TAG)) {
-    const encoding = supportedEncoding(metaCharset(attributes));
-    if (encoding !== undefined) {
-      return encoding.startsWith('utf-16') ? 'utf-8' : encoding;
+  const head = new TextDecoder('windows-1252').decode(
+    body.subarray(0, PRESCAN_BYTES)
+  );
+  for (let at = 0; at < head.length;) {
+    if (head.startsWith('<!--', at)) {
+      const close = head.indexOf('-->', at + 2);
+      if (close === -1) return undefined;
+      at = close + 3;
+    } else if (matchAt(META_START, head, at) !== null) {
+      const tag = readAttributes(head, META_START.lastIndex);
+      if (tag === undefined) return undefined;
+      const encoding = supportedEncoding(metaCharset(tag.values));
+      if (encoding !== undefined) {
+        return encoding.startsWith('utf-16') ? 'utf-8' : encoding;
+      }
+      at = tag.end;
+    } else if (matchAt(TAG_START, head, at) !== null) {
+      const tag = readAttributes(head, TAG_START.lastIndex);
+      if (tag === undefined) return undefined;
+      at = tag.end;
+    } else if (/^<[!/?]/.test(head.slice(at, at + 2))) {
+      const close = head.indexOf('>', at);
+      if (close === -1) return undefined;
+      at = close + 1;
+    } else {
+      at++;
     }
   }
   return undefined;

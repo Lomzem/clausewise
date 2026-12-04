@@ -126,6 +126,29 @@ const charsetCases: ReadonlyArray<
     '<!-- <meta charset="windows-1252"> -->é'
   ],
   [
+    'a meta charset after a comment opener in a quoted attribute',
+    'text/html',
+    [
+      ...ascii(
+        '<meta name="description" content="a <!-- b"><meta charset="windows-1252">'
+      ),
+      E_ACUTE_LATIN1
+    ],
+    '<meta name="description" content="a <!-- b"><meta charset="windows-1252">é'
+  ],
+  [
+    'a meta charset after a quoted > in the same tag',
+    'text/html',
+    [...ascii('<meta content="a > b" charset="windows-1252">'), E_ACUTE_LATIN1],
+    '<meta content="a > b" charset="windows-1252">é'
+  ],
+  [
+    'ignoring a meta charset in a quoted attribute of another tag',
+    'text/html',
+    [...ascii(`<a title='<meta charset="windows-1252">'>`), ...E_ACUTE_UTF8],
+    `<a title='<meta charset="windows-1252">'>é`
+  ],
+  [
     'ignoring a meta charset after 1024 bytes',
     'text/html',
     [
