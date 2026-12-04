@@ -15,6 +15,8 @@ const fixedTimeLimit = {
     'Speed checks compare two times measured in the same run, never a time with a fixed limit: GitHub runners differ by about 1.5x. Use expectLinear or expectRatioBelow from scripts/speed.ts.'
 };
 const repoSyntax = [fixedTimeLimit];
+const FAST_LANE_TEST =
+  'A *.test.ts file runs in the 10 s fast lane. A test that starts ESLint, jsdom, pdf.js, or a browser goes in a *.verify.ts file under test:layout, test:import, or test:lint-rules.';
 
 export default defineConfig(
   includeIgnoreFile(path.resolve(import.meta.dirname, '.gitignore')),
@@ -58,6 +60,28 @@ export default defineConfig(
                 '!**/layout/lines*'
               ],
               message: OFF_MAIN_THREAD
+            }
+          ]
+        }
+      ]
+    }
+  },
+  {
+    files: ['**/*.test.ts'],
+    rules: {
+      'no-restricted-imports': [
+        'error',
+        {
+          patterns: [
+            {
+              group: [
+                'eslint',
+                'jsdom',
+                'pdfjs-dist',
+                'pdfjs-dist/**',
+                '@playwright/test'
+              ],
+              message: FAST_LANE_TEST
             }
           ]
         }
