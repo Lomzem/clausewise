@@ -5,7 +5,7 @@ import { layoutParagraph, renderLines } from './index.ts';
 const render = (text: string, maxChars: number | undefined): string =>
   renderLines(layoutParagraph(text, { maxChars: maxChars ?? defaultMaxChars }));
 
-const matchedAtLeast = 81;
+const matchedAtLeast = 82;
 
 describe('golden layouts', () => {
   for (const entry of golden.filter((candidate) => candidate.tier === 'must')) {

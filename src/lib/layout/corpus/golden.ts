@@ -64,6 +64,15 @@ The box weighs 3 lbs. and fits.
 `
   },
   {
+    id: 'abbreviation-before-a-number',
+    tier: 'must',
+    text: 'He was born on Jan. 5, 1900, in Ohio. See Fig. 3 for the map.',
+    expected: layout`
+He was born on Jan. 5, 1900, in Ohio.
+See Fig. 3 for the map.
+`
+  },
+  {
     id: 'title-abbreviations-before-a-name',
     tier: 'must',
     text: 'Sen. Smith spoke. Pres. Lincoln listened. Rep. Jones and Gov. Brown voted.',

@@ -1,4 +1,5 @@
 import {
+  abbreviations,
   closingPunctuation,
   nonTerminalAbbreviations,
   openingQuotes,
@@ -11,6 +12,14 @@ const endsSentenceWord = (token: RawToken): boolean =>
   token.text.endsWith('.') &&
   !nonTerminalAbbreviations.has(token.text.toLowerCase()) &&
   !/^\p{L}\.$/u.test(token.text);
+
+const abbreviationBeforeNumber = (
+  tokens: readonly RawToken[],
+  at: number
+): boolean =>
+  tokens[at]!.kind === 'word' &&
+  abbreviations.has(tokens[at]!.text.slice(0, -1).toLowerCase()) &&
+  tokens[at + 1]?.kind === 'number';
 
 const periodBeforeWord = (tokens: readonly RawToken[], at: number): boolean =>
   tokens[at]!.text.endsWith('.') &&
@@ -43,7 +52,12 @@ export const splitSentences = <T extends RawToken>(
     const ends =
       (token.kind === 'punctuation' && sentenceEnders.has(token.text)) ||
       endsSentenceWord(token);
-    if (!ends || periodBeforeWord(tokens, index)) continue;
+    if (
+      !ends ||
+      periodBeforeWord(tokens, index) ||
+      abbreviationBeforeNumber(tokens, index)
+    )
+      continue;
     let last = index;
     while (
       tokens[last + 1] &&
