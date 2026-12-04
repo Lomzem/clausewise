@@ -4,7 +4,15 @@ import { Effect, Result } from 'effect';
 import { JSDOM } from 'jsdom';
 import type { Source } from '#lib/document.js';
 import { importSource } from './index';
-import { deflateBomb, rawZip } from './test-files';
+import {
+  chapter,
+  CONTAINER,
+  deflateBomb,
+  MIMETYPE,
+  packageDocument,
+  rawZip,
+  zip
+} from './test-files';
 
 const { window } = new JSDOM('');
 Object.assign(globalThis, { DOMParser: window.DOMParser, Node: window.Node });
@@ -63,5 +71,18 @@ describe('EPUB', () => {
     console.log(
       `zip bomb rejected in ${(performance.now() - start).toFixed(0)} ms`
     );
+  });
+
+  test('fails with MalformedEpub when a manifest href has a broken percent escape', async () => {
+    const epub = zip([
+      MIMETYPE,
+      CONTAINER,
+      packageDocument('Broken', [{ id: 'one', href: 'one%E0%A4%A.xhtml' }]),
+      chapter('OEBPS/one.xhtml', 'One', 'Text.')
+    ]);
+    expect(await failure(file(epub, 'broken.epub'))).toEqual({
+      tag: 'MalformedEpub',
+      message: "This EPUB is damaged and can't be opened."
+    });
   });
 });

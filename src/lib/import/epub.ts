@@ -126,7 +126,11 @@ const readPackage = (entries: Entries) =>
       linear: ref.getAttribute('linear') !== 'no'
     }));
     const title = elementsByName(opf, 'title')[0]?.textContent?.trim();
-    return { title, order: readingOrder(opfPath, manifest, spine) };
+    const order = yield* Effect.try({
+      try: () => readingOrder(opfPath, manifest, spine),
+      catch: malformed
+    });
+    return { title, order };
   });
 
 const sectionOf = (markup: string): Section | undefined => {
