@@ -55,6 +55,15 @@ We met at 5 p.m. and talked.
 `
   },
   {
+    id: 'business-and-unit-abbreviations',
+    tier: 'must',
+    text: 'She works at Acme Corp. and likes it. The box weighs 3 lbs. and fits.',
+    expected: layout`
+She works at Acme Corp. and likes it.
+The box weighs 3 lbs. and fits.
+`
+  },
+  {
     id: 'period-between-words-ends-no-sentence',
     tier: 'must',
     text: 'Node.js uses JavaScript. Use report.pdf for the latest draft.',
