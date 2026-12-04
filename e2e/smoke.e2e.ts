@@ -1,12 +1,13 @@
 import { expect, test } from '@playwright/test';
 
-test('home page names the app, links its manifest, and works offline', async ({
+test('home page offers imports, links its manifest, and works offline', async ({
   page,
   context,
   request
 }) => {
   await page.goto('./');
-  await expect(page.getByRole('heading', { name: 'clausewise' })).toBeVisible();
+  await expect(page).toHaveTitle('clausewise');
+  await expect(page.getByRole('button', { name: 'Paste text' })).toBeVisible();
 
   const manifestUrl = await page
     .locator('link[rel="manifest"]')
@@ -25,5 +26,5 @@ test('home page names the app, links its manifest, and works offline', async ({
 
   await context.setOffline(true);
   await page.reload();
-  await expect(page.getByRole('heading', { name: 'clausewise' })).toBeVisible();
+  await expect(page.getByRole('button', { name: 'Paste text' })).toBeVisible();
 });

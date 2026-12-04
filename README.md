@@ -4,7 +4,7 @@ A free iPhone Home Screen app that reformats prose for easier reading. Each clau
 
 Live at https://lomzem.github.io/clausewise/. In Safari, tap Share, then Add to Home Screen.
 
-This is the scaffold. Paste, blog URL, PDF, and EPUB input come in later releases.
+Import pasted text, a web article link, or a PDF, EPUB, or plain text file. A link such as `https://lomzem.github.io/clausewise/#url=<encoded link>` or `#text=<encoded text>` opens an import directly, for example from an iOS Shortcut.
 
 ## Blog fetch Worker
 
