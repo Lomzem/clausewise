@@ -23,4 +23,13 @@ describe('paragraphsFromText', () => {
   test('returns no paragraphs for blank input', () => {
     expect(paragraphsFromText(' \n\n \t ')).toEqual([]);
   });
+
+  test('splits on single newlines when the text has no blank line', () => {
+    const text = 'First paragraph.\r\nSecond paragraph.\n  Third paragraph.\n';
+    expect(paragraphsFromText(text)).toEqual([
+      'First paragraph.',
+      'Second paragraph.',
+      'Third paragraph.'
+    ]);
+  });
 });
