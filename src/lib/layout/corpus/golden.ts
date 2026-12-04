@@ -600,6 +600,18 @@ The quick brown fox jumped
 `
   },
   {
+    id: 'wrap-phrase-boundary-needs-a-half-full-head',
+    tier: 'must',
+    maxChars: 20,
+    text: 'It was a very long sentence about nothing in particular.',
+    expected: layout`
+It was a very long
+  sentence about
+  nothing in
+  particular.
+`
+  },
+  {
     id: 'wrap-keeps-long-word-whole',
     tier: 'must',
     maxChars: 10,

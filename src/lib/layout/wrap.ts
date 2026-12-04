@@ -41,6 +41,12 @@ export const wrapSpan = (
     widths[cut - start]! -
     widths[head - start]! -
     (head > start && tokens[head - 1]!.spaceAfter ? 1 : 0);
+  const headHasTwoWords = (head: number, cut: number): boolean => {
+    let words = 0;
+    for (let index = head; index < cut && words < 2; index += 1)
+      if (tokens[index]!.kind !== 'punctuation') words += 1;
+    return words >= 2;
+  };
   const continuation = deeper(span.depth);
   const rows: Span[] = [];
   let head = start;
@@ -62,6 +68,7 @@ export const wrapSpan = (
       fittingSpace = cut;
       const afterSeparator = clauseSeparators.has(before.text);
       if (afterSeparator && width * 2 >= maxChars) fittingClause = cut;
+      if (width * 2 < maxChars && !headHasTwoWords(head, cut)) continue;
       if (
         afterSeparator ||
         phraseRoles.has(roles[cut]!) ||
