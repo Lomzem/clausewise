@@ -8,9 +8,7 @@ const recordScreens = (key: string) => {
   const visible = (element: Element | null) =>
     element !== null &&
     element.checkVisibility({
-      checkOpacity: true,
       checkVisibilityCSS: true,
-      opacityProperty: true,
       visibilityProperty: true
     });
   const screen = () => {
