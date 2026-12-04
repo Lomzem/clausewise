@@ -1,16 +1,19 @@
 {
-	"extends": "$app/tsconfig",
-	"compilerOptions": {
-		"strict": true,
-		"types": [
-			"$app/types",
-			"node"
-		]
-	},
-	"include": [
-		"src",
-		"vite.config.ts",
-		"eslint.config.js",
-		"playwright.config.ts"
-	]
+  "extends": "$app/tsconfig",
+  "compilerOptions": {
+    "allowJs": true,
+    "checkJs": true,
+    "esModuleInterop": true,
+    "forceConsistentCasingInFileNames": true,
+    "resolveJsonModule": true,
+    "skipLibCheck": true,
+    "strict": true,
+    "noUncheckedIndexedAccess": true,
+    "noImplicitOverride": true,
+    "moduleResolution": "bundler",
+    "types": ["$app/types", "node"],
+    "plugins": [{ "name": "@effect/language-service" }]
+  },
+  "include": ["src", "e2e", "scripts", "*.ts", "*.js"],
+  "exclude": ["src/service-worker"]
 }
