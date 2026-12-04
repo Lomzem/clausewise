@@ -262,7 +262,7 @@ test('an unreachable Worker shows a short error in the form', async ({
   await page.getByRole('textbox', { name: 'Link' }).fill(ARTICLE_URL);
   await page.getByRole('button', { name: 'Read link' }).click();
   await expect(page.getByRole('alert')).toHaveText(
-    "Couldn't reach the article service. Try again."
+    "Couldn't reach the article service."
   );
   await expect(page.getByRole('textbox', { name: 'Link' })).toHaveValue(
     ARTICLE_URL

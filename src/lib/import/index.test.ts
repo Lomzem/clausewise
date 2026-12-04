@@ -1,8 +1,16 @@
-import { describe, expect, test } from 'bun:test';
+import {
+  afterAll,
+  beforeAll,
+  beforeEach,
+  describe,
+  expect,
+  test
+} from 'bun:test';
 import { readFileSync } from 'node:fs';
 import { Effect, Result } from 'effect';
 import { JSDOM } from 'jsdom';
 import type { Source } from '#lib/document.js';
+import { TEST_FETCH_PROXY } from '../../../scripts/test-modules';
 import { importSource } from './index';
 import {
   chapter,
@@ -83,6 +91,151 @@ describe('EPUB', () => {
     expect(await failure(file(epub, 'broken.epub'))).toEqual({
       tag: 'MalformedEpub',
       message: "This EPUB is damaged and can't be opened."
+    });
+  });
+});
+
+describe('link', () => {
+  const ARTICLE = 'https://news.example/story';
+  const PARAGRAPH =
+    'The committee met on a rainy Tuesday to weigh the proposal, and after a long debate about costs, schedules, and the needs of the neighborhood, it voted to build the new library on the corner lot beside the old mill.';
+  const articleHtml = `<!doctype html><html><head><title>Library vote</title></head><body><article><h1>Library vote</h1>${`<p>${PARAGRAPH}</p>`.repeat(4)}</article></body></html>`;
+  const html = (body: BodyInit, init: ResponseInit = {}) =>
+    new Response(body, {
+      ...init,
+      headers: { 'Content-Type': 'text/html; charset=utf-8' }
+    });
+
+  type Route = (url: URL) => Response;
+  const realFetch = globalThis.fetch;
+  const requested: string[] = [];
+  let route: Route = () => {
+    throw new Error('no route');
+  };
+
+  const corsBlocked = () => {
+    throw new TypeError('Load failed');
+  };
+  const throughWorker =
+    (respond: (target: string | null) => Response): Route =>
+    (url) =>
+      url.origin === new URL(TEST_FETCH_PROXY).origin
+        ? respond(url.searchParams.get('url'))
+        : corsBlocked();
+
+  beforeAll(() => {
+    globalThis.fetch = Object.assign(
+      async (input: string | URL | Request) => {
+        const url = new URL(input instanceof Request ? input.url : input);
+        requested.push(url.href);
+        return route(url);
+      },
+      { preconnect: realFetch.preconnect }
+    );
+  });
+  beforeEach(() => {
+    requested.length = 0;
+  });
+  afterAll(() => {
+    globalThis.fetch = realFetch;
+  });
+
+  const link: Source = { kind: 'link', url: ARTICLE };
+
+  test('reads an article that the site serves directly', async () => {
+    route = (url) => (url.href === ARTICLE ? html(articleHtml) : corsBlocked());
+    const doc = await Effect.runPromise(importSource(link));
+    expect(doc.title).toBe('Library vote');
+    expect(doc.sections[0]?.paragraphs).toEqual(Array(4).fill(PARAGRAPH));
+    expect(requested).toEqual([ARTICLE]);
+  });
+
+  test('stops at a direct error status without asking the Worker', async () => {
+    route = () => html('Not found', { status: 404 });
+    expect(await failure(link)).toEqual({
+      tag: 'FetchFailed',
+      message: "This page couldn't be loaded."
+    });
+    expect(requested).toEqual([ARTICLE]);
+  });
+
+  test('rejects a direct response that is not HTML before reading its body', async () => {
+    let pulled = false;
+    route = () =>
+      new Response(
+        new ReadableStream(
+          {
+            pull: () => {
+              pulled = true;
+            }
+          },
+          { highWaterMark: 0 }
+        ),
+        { headers: { 'Content-Type': 'application/pdf' } }
+      );
+    expect(await failure(link)).toEqual({
+      tag: 'NotAnArticle',
+      message: "This link isn't a web page."
+    });
+    expect(pulled).toBe(false);
+  });
+
+  test('stops reading a direct body after 5 MiB', async () => {
+    const chunk = new Uint8Array(64 * 1024).fill(0x61);
+    let sent = 0;
+    route = () =>
+      html(
+        new ReadableStream<Uint8Array>(
+          {
+            pull: (controller) => {
+              if (sent >= 8 * 1024 * 1024) return controller.close();
+              sent += chunk.byteLength;
+              controller.enqueue(chunk);
+            }
+          },
+          { highWaterMark: 0 }
+        )
+      );
+    expect(await failure(link)).toEqual({
+      tag: 'TooLarge',
+      message: 'This page is too large to open.'
+    });
+    expect(sent).toBeLessThanOrEqual(5 * 1024 * 1024 + 2 * chunk.byteLength);
+  });
+
+  test.each([
+    [400, 'FetchFailed', "This link can't be opened."],
+    [413, 'TooLarge', 'This page is too large to open.'],
+    [415, 'NotAnArticle', "This link isn't a web page."],
+    [502, 'FetchFailed', "This page couldn't be loaded."],
+    [504, 'FetchFailed', 'This page took too long to load.'],
+    [500, 'FetchFailed', "Couldn't reach the article service."]
+  ] as const)(
+    'maps Worker status %i to its own message and ignores the body',
+    async (status, tag, message) => {
+      route = throughWorker((target) => {
+        expect(target).toBe(ARTICLE);
+        return Response.json({ error: 'Worker wording' }, { status });
+      });
+      expect(await failure(link)).toEqual({ tag, message });
+    }
+  );
+
+  test('fails with NotAnArticle when the page has no article', async () => {
+    route = throughWorker(() =>
+      html('<!doctype html><html><body></body></html>')
+    );
+    expect(await failure(link)).toEqual({
+      tag: 'NotAnArticle',
+      message: 'This page has no article to read.'
+    });
+  });
+
+  test('fails with FetchFailed when the Worker is unreachable', async () => {
+    route = corsBlocked;
+    expect(await failure(link)).toEqual({
+      tag: 'FetchFailed',
+      message: "Couldn't reach the article service."
     });
   });
 });
