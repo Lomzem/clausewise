@@ -438,6 +438,28 @@ She packed a map, a lamp, and a knife.
 `
   },
   {
+    id: 'list-commas-keep-a-relative-clause-open',
+    tier: 'must',
+    text: 'My brother, who owns a cat, a dog, and a parrot, moved.',
+    expected: layout`
+My brother,
+  who owns a cat, a dog, and a parrot,
+moved.
+`
+  },
+  {
+    id: 'relative-clause-after-one',
+    tier: 'must',
+    text: 'The old one, which had failed, was replaced. We kept the new one, which works.',
+    expected: layout`
+The old one,
+  which had failed,
+was replaced.
+We kept the new one,
+  which works.
+`
+  },
+  {
     id: 'appositive',
     tier: 'must',
     text: 'My brother, a doctor in Boston, visits every summer.',
