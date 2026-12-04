@@ -47,20 +47,72 @@ const errorResponse = (
 const mediaType = (contentType: string) =>
   (contentType.split(';')[0] ?? '').trim().toLowerCase();
 
-const charsetOf = (contentType: string, head: Uint8Array) => {
-  const fromHeader = /charset\s*=\s*"?([\w.:-]+)/i.exec(contentType)?.[1];
-  if (fromHeader !== undefined) return fromHeader;
-  const prescan = new TextDecoder('latin1').decode(head.subarray(0, 1024));
-  return /<meta[^>]+charset\s*=\s*["']?([\w.:-]+)/i.exec(prescan)?.[1];
+const BYTE_ORDER_MARKS: ReadonlyArray<readonly [number[], string]> = [
+  [[0xef, 0xbb, 0xbf], 'utf-8'],
+  [[0xfe, 0xff], 'utf-16be'],
+  [[0xff, 0xfe], 'utf-16le']
+];
+const PRESCAN_BYTES = 1024;
+const COMMENT = /<!--[\s\S]*?(?<=--)>|<!--[\s\S]*/g;
+const META_TAG = /<meta[\s/]([^>]*)/gi;
+const ATTRIBUTE = /([^\s"'>/=]+)(?:\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s>]+)))?/g;
+const CHARSET_PARAMETER = /charset\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s;"']+))/i;
+
+const supportedEncoding = (label: string | undefined) => {
+  if (label === undefined) return undefined;
+  try {
+    return new TextDecoder(label).encoding;
+  } catch {
+    return undefined;
+  }
+};
+
+const charsetParameter = (value: string) =>
+  CHARSET_PARAMETER.exec(value)
+    ?.slice(1)
+    .find((group) => group !== undefined);
+
+const bomEncoding = (body: Uint8Array) =>
+  BYTE_ORDER_MARKS.find(([bom]) =>
+    bom.every((byte, index) => body[index] === byte)
+  )?.[1];
+
+const metaCharset = (attributes: string) => {
+  const values = new Map<string, string>();
+  for (const [, name = '', ...value] of attributes.matchAll(ATTRIBUTE)) {
+    const key = name.toLowerCase();
+    if (!values.has(key)) {
+      values.set(key, value.find((part) => part !== undefined) ?? '');
+    }
+  }
+  const charset = values.get('charset');
+  if (charset !== undefined) return charset;
+  if (values.get('http-equiv')?.toLowerCase() !== 'content-type') {
+    return undefined;
+  }
+  return charsetParameter(values.get('content') ?? '');
+};
+
+const prescanEncoding = (body: Uint8Array) => {
+  const head = new TextDecoder('windows-1252')
+    .decode(body.subarray(0, PRESCAN_BYTES))
+    .replace(COMMENT, '');
+  for (const [, attributes = ''] of head.matchAll(META_TAG)) {
+    const encoding = supportedEncoding(metaCharset(attributes));
+    if (encoding !== undefined) {
+      return encoding.startsWith('utf-16') ? 'utf-8' : encoding;
+    }
+  }
+  return undefined;
 };
 
 const decodeHtml = (body: Uint8Array, contentType: string) => {
-  const label = charsetOf(contentType, body) ?? 'utf-8';
-  try {
-    return new TextDecoder(label).decode(body);
-  } catch {
-    return new TextDecoder().decode(body);
-  }
+  const encoding =
+    bomEncoding(body) ??
+    supportedEncoding(charsetParameter(contentType)) ??
+    prescanEncoding(body) ??
+    'utf-8';
+  return new TextDecoder(encoding).decode(body);
 };
 
 const readCapped = async (body: ReadableStream<Uint8Array>) => {

@@ -47,6 +47,99 @@ const stalled = () =>
     }
   });
 
+const ascii = (text: string) => [...new TextEncoder().encode(text)];
+const E_ACUTE_UTF8 = [0xc3, 0xa9];
+const E_ACUTE_LATIN1 = 0xe9;
+
+const charsetCases: ReadonlyArray<
+  readonly [name: string, contentType: string, body: number[], text: string]
+> = [
+  [
+    'the Content-Type charset',
+    'text/html; charset=windows-1252',
+    [...ascii('caf'), E_ACUTE_LATIN1],
+    'café'
+  ],
+  [
+    'a UTF-8 BOM over the Content-Type charset',
+    'text/html; charset=windows-1252',
+    [0xef, 0xbb, 0xbf, ...ascii('caf'), ...E_ACUTE_UTF8],
+    'café'
+  ],
+  [
+    'a UTF-16LE BOM',
+    'text/html',
+    [0xff, 0xfe, 0x63, 0, 0x61, 0, 0x66, 0, 0xe9, 0],
+    'café'
+  ],
+  [
+    'a UTF-16BE BOM',
+    'text/html',
+    [0xfe, 0xff, 0, 0x63, 0, 0x61, 0, 0x66, 0, 0xe9],
+    'café'
+  ],
+  [
+    'the Content-Type charset over a meta charset',
+    'text/html; charset=windows-1252',
+    [...ascii('<meta charset="utf-8">'), E_ACUTE_LATIN1],
+    '<meta charset="utf-8">é'
+  ],
+  [
+    'a meta charset after an unsupported Content-Type charset',
+    'text/html; charset=no-such-encoding',
+    [...ascii('<meta charset="iso-8859-1">'), E_ACUTE_LATIN1],
+    '<meta charset="iso-8859-1">é'
+  ],
+  [
+    'a meta charset',
+    'text/html',
+    [...ascii('<meta charset="iso-8859-1">'), E_ACUTE_LATIN1],
+    '<meta charset="iso-8859-1">é'
+  ],
+  [
+    'a meta http-equiv Content-Type',
+    'text/html',
+    [
+      ...ascii(
+        '<meta http-equiv="Content-Type" content="text/html; charset=windows-1252">'
+      ),
+      E_ACUTE_LATIN1
+    ],
+    '<meta http-equiv="Content-Type" content="text/html; charset=windows-1252">é'
+  ],
+  [
+    'ignoring a meta charset in a comment',
+    'text/html',
+    [...ascii('<!-- <meta charset="windows-1252"> -->'), ...E_ACUTE_UTF8],
+    '<!-- <meta charset="windows-1252"> -->é'
+  ],
+  [
+    'ignoring a meta charset after 1024 bytes',
+    'text/html',
+    [
+      ...ascii(' '.repeat(1024) + '<meta charset="windows-1252">'),
+      ...E_ACUTE_UTF8
+    ],
+    ' '.repeat(1024) + '<meta charset="windows-1252">é'
+  ],
+  [
+    'ignoring charset text in a meta without http-equiv',
+    'text/html',
+    [
+      ...ascii('<meta name="description" content="charset=windows-1252">'),
+      ...E_ACUTE_UTF8
+    ],
+    '<meta name="description" content="charset=windows-1252">é'
+  ],
+  [
+    'reading a meta charset of UTF-16 as UTF-8',
+    'text/html',
+    [...ascii('<meta charset="utf-16le">'), ...E_ACUTE_UTF8],
+    '<meta charset="utf-16le">é'
+  ],
+  ['defaulting to UTF-8', 'text/html', E_ACUTE_UTF8, 'é']
+];
+
 let loopHits = 0;
 const attempts: string[] = [];
 let server: ReturnType<typeof Bun.serve>;
@@ -87,18 +180,12 @@ const routes: Record<
   '/a.example/missing': () => new Response('gone', { status: 404 }),
   '/a.example/exactly-cap': () => html(stream(FIVE_MIB)),
   '/a.example/over-cap': () => html(stream(FIVE_MIB + 1)),
-  '/a.example/windows-1252': () =>
-    html(new Uint8Array([0x63, 0x61, 0x66, 0xe9]), {
-      'Content-Type': 'text/html; charset=windows-1252'
-    }),
-  '/a.example/meta-charset': () =>
-    html(
-      new Uint8Array([
-        ...new TextEncoder().encode('<meta charset="iso-8859-1">'),
-        0xe9
-      ]),
-      { 'Content-Type': 'text/html' }
-    ),
+  ...Object.fromEntries(
+    charsetCases.map(([, contentType, body], index) => [
+      `/charset.example/${index}`,
+      () => html(new Uint8Array(body), { 'Content-Type': contentType })
+    ])
+  ),
   '/a.example/slow-headers': () => Bun.sleep(1_000).then(() => html('late')),
   '/a.example/slow-body': () => html(stalled())
 };
@@ -312,13 +399,15 @@ describe('upstream fetch', () => {
     await errorOf(response);
   });
 
-  test.each([
-    ['the Content-Type charset', 'windows-1252', 'café'],
-    ['a meta charset', 'meta-charset', '<meta charset="iso-8859-1">é']
-  ])('decodes %s to UTF-8', async (_, path, text) => {
-    const response = await worker.fetch(proxied(`https://a.example/${path}`));
-    expect(await response.text()).toBe(text);
-  });
+  test.each(charsetCases.map(([name, , , text], index) => [name, index, text]))(
+    'decodes the page as UTF-8 by %s',
+    async (_, index, text) => {
+      const response = await worker.fetch(
+        proxied(`https://charset.example/${index}`)
+      );
+      expect(await response.text()).toBe(text);
+    }
+  );
 
   test.each(['slow-headers', 'slow-body'])(
     'answers 504 when %s passes the time limit',
