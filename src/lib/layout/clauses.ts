@@ -493,6 +493,7 @@ export const analyzeSentence = (tokens: Tokens): SentenceAnalysis => {
     const end = phraseEnd(comma + 1);
     return (
       tokens[end]?.text === ',' &&
+      !hasVerb(phraseStart(comma), comma) &&
       hasVerb(end + 1, phraseEnd(end + 1)) &&
       appositiveFollows(comma)
     );

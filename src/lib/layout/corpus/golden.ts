@@ -64,6 +64,16 @@ The box weighs 3 lbs. and fits.
 `
   },
   {
+    id: 'title-abbreviations-before-a-name',
+    tier: 'must',
+    text: 'Sen. Smith spoke. Pres. Lincoln listened. Rep. Jones and Gov. Brown voted.',
+    expected: layout`
+Sen. Smith spoke.
+Pres. Lincoln listened.
+Rep. Jones and Gov. Brown voted.
+`
+  },
+  {
     id: 'period-between-words-ends-no-sentence',
     tier: 'must',
     text: 'Node.js uses JavaScript. Use report.pdf for the latest draft.',
@@ -531,6 +541,14 @@ lives here.
 I met John,
   the baker,
 at noon.
+`
+  },
+  {
+    id: 'list-after-a-verb-is-not-an-appositive',
+    tier: 'must',
+    text: 'She packed her books, her pens and her pencils, then left.',
+    expected: layout`
+She packed her books, her pens and her pencils, then left.
 `
   },
   {

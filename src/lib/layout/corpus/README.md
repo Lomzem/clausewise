@@ -19,6 +19,8 @@ Entries without `maxChars` use `defaultMaxChars`, which is long enough that only
 ## Known weaknesses
 
 - A coordinate clause whose subject joins two noun phrases with "and" or "or" ("I cooked, and my wife and son cleaned.") stays on the row of its sibling. The coordinator starts a row only when a single noun phrase and then a verb follow it.
+- A subject list with a serial comma ("Holmes, Watson, and Lestrade entered the room.") breaks before its last item, because that item's phrase holds the predicate.
+- A coordinate clause whose subject is interrupted by an appositive or "too" ("He opened the door, and the dog, a large spaniel, ran out.") stays on the row of its sibling.
 
 ## Public-domain sources
 

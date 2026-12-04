@@ -12,7 +12,8 @@ export const numberAbbreviations = words(`no nos`);
 
 export const nonTerminalAbbreviations = words(`
   mr. mrs. ms. dr. prof. st. jr. sr. rev. hon. gen. col. capt. lt. sgt. mt.
-  vs. cf. no. nos. fig. figs. vol. vols. pp. approx. e.g. i.e.
+  vs. cf. no. nos. fig. figs. vol. vols. pp. approx. e.g. i.e. sen. rep. gov.
+  pres.
 `);
 
 export const negations = words(
