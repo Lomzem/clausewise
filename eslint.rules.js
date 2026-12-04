@@ -6,7 +6,7 @@ const FIXED_TIME_LIMIT =
 const FILE_URL_PATHNAME =
   'A file URL pathname keeps %20 and other escapes, so the path breaks in a directory with a space. Use fileURLToPath(new URL(…, import.meta.url)) or import.meta.dirname.';
 export const FAST_LANE_TEST =
-  'A *.test.ts file runs in the 10 s fast lane. A test that starts ESLint, jsdom, pdf.js, or a browser goes in a *.verify.ts file under test:layout, test:import, or test:lint-rules.';
+  'bun test runs every *.test.*, *_test.*, *.spec.*, and *_spec.* file in the 10 s fast lane. A test that starts ESLint, jsdom, pdf.js, or a browser goes in a *.verify.ts file under test:layout, test:import, or test:lint-rules.';
 
 const HEAVY_MODULE =
   /^(eslint|jsdom|pdfjs-dist|@playwright\/test|playwright(-core)?)(\/|$)/;
@@ -16,7 +16,13 @@ const TIMER_FUNCTION = /(^t|[a-z]T)ime$/;
 const CONSTANT_NAME = /^[A-Z][A-Z0-9_]*$/;
 const UPPER_BOUND = /^toBeLessThan(OrEqual)?$/;
 const LOWER_BOUND = /^toBeGreaterThan(OrEqual)?$/;
-const COMPARISON = new Set(['<', '<=', '>', '>=']);
+const NEGATED_COMPARISON = /** @type {Record<string, string>} */ ({
+  '<': '>=',
+  '<=': '>',
+  '>': '<=',
+  '>=': '<'
+});
+const URL_SCHEME = /^\s*([a-z][a-z0-9+.-]*):/i;
 const ORDER_PRESERVING = new Set([
   'at',
   'concat',
@@ -90,6 +96,19 @@ const isImportMetaUrl = (node) =>
   node.property.type === 'Identifier' &&
   node.property.name === 'url';
 
+/** @param {AnyNode} node @returns {string | undefined} */
+const schemeOf = (node) => {
+  const text =
+    node.type === 'Literal'
+      ? node.value
+      : node.type === 'TemplateLiteral'
+        ? node.quasis[0]?.value.cooked
+        : undefined;
+  return typeof text === 'string'
+    ? URL_SCHEME.exec(text)?.[1]?.toLowerCase()
+    : undefined;
+};
+
 /** @param {Scope.Scope} scope @param {string} name */
 const findVariable = (scope, name) => {
   for (let current = /** @type {Scope.Scope | null} */ (scope); current;) {
@@ -105,6 +124,35 @@ const writtenValues = (variable) =>
   variable.references.flatMap((reference) =>
     reference.writeExpr ? [/** @type {AnyNode} */ (reference.writeExpr)] : []
   );
+
+/** @param {AnyNode} name */
+const isDestructuredProperty = (name) => {
+  let current = name;
+  while (current.parent?.type === 'AssignmentPattern') current = current.parent;
+  const property = /** @type {AnyNode | undefined} */ (current.parent);
+  return (
+    property?.type === 'Property' && property.parent?.type === 'ObjectPattern'
+  );
+};
+
+/** @param {Scope.Variable | undefined} variable */
+const holdsProperty = (variable) =>
+  !!variable &&
+  (variable.defs.some((definition) =>
+    isDestructuredProperty(/** @type {AnyNode} */ (definition.name))
+  ) ||
+    writtenValues(variable).some(
+      (value) => unwrap(value).type === 'MemberExpression'
+    ));
+
+/** @param {ESTree.Property | ESTree.RestElement} property */
+const propertyName = (property) => {
+  if (property.type !== 'Property') return undefined;
+  if (property.key.type === 'Literal') return property.key.value;
+  return !property.computed && property.key.type === 'Identifier'
+    ? property.key.name
+    : undefined;
+};
 
 /** @param {AnyNode} node @returns {AnyNode[]} */
 const returnedValues = (node) => {
@@ -218,15 +266,13 @@ const kindOf = (context) => {
     }
     if (kind !== 'unknown') return kind;
     if (CONSTANT_NAME.test(node.name)) return 'fixed';
-    if (TIME_NAME.test(node.name)) return 'time';
+    if (TIME_NAME.test(node.name) && !holdsProperty(variable)) return 'time';
     return 'unknown';
   };
 
   /** @param {ESTree.MemberExpression} node @returns {Kind} */
   const member = (node) => {
     if (node.computed) return classify(/** @type {AnyNode} */ (node.object));
-    if (node.property.type !== 'Identifier') return 'unknown';
-    if (TIME_NAME.test(node.property.name)) return 'time';
     if (
       node.object.type === 'Identifier' &&
       CONSTANT_NAME.test(node.object.name)
@@ -278,14 +324,24 @@ const kindOf = (context) => {
 /** @param {AnyNode} node @returns {ESTree.CallExpression | undefined} */
 const expectCall = (node) => {
   const call = unwrap(node);
-  if (call.type !== 'CallExpression') return undefined;
-  const { callee } = call;
-  const isExpect = callee.type === 'Identifier' && callee.name === 'expect';
-  const isAssert =
-    (callee.type === 'Identifier' && callee.name === 'assert') ||
-    isMember(callee, 'assert', 'ok');
-  return isExpect || isAssert ? call : undefined;
+  return call.type === 'CallExpression' &&
+    call.callee.type === 'Identifier' &&
+    call.callee.name === 'expect'
+    ? call
+    : undefined;
 };
+
+/** @param {ESTree.Expression | ESTree.Super} callee */
+const isAssert = (callee) =>
+  (callee.type === 'Identifier' && callee.name === 'assert') ||
+  isMember(callee, 'assert', 'ok');
+
+/** @param {string} matcher @param {AnyNode | undefined} expected */
+const assertsFalse = (matcher, expected) =>
+  matcher === 'toBeFalsy' ||
+  (/^to(Be|Equal|StrictEqual)$/.test(matcher) &&
+    expected?.type === 'Literal' &&
+    expected.value === false);
 
 /** @type {Rule.RuleModule} */
 const fixedTimeLimit = {
@@ -304,27 +360,33 @@ const fixedTimeLimit = {
       limit.type !== 'SpreadElement' &&
       classify(time) === 'time' &&
       classify(limit) === 'fixed';
+    /** @param {AnyNode | undefined} raw @param {boolean} holds @returns {boolean} */
+    const upperBoundComparison = (raw, holds) => {
+      if (!raw || raw.type === 'SpreadElement') return false;
+      const node = unwrap(raw);
+      if (node.type === 'UnaryExpression' && node.operator === '!')
+        return upperBoundComparison(node.argument, !holds);
+      if (
+        node.type !== 'BinaryExpression' ||
+        !(node.operator in NEGATED_COMPARISON)
+      )
+        return false;
+      const operator = holds
+        ? node.operator
+        : /** @type {string} */ (NEGATED_COMPARISON[node.operator]);
+      const left = /** @type {AnyNode} */ (node.left);
+      return operator.startsWith('<')
+        ? timeAgainstFixed(left, node.right)
+        : timeAgainstFixed(node.right, left);
+    };
     return {
       CallExpression(node) {
-        const asserted = expectCall(node);
-        const [argument] = asserted?.arguments ?? [];
-        if (
-          asserted &&
-          argument?.type === 'BinaryExpression' &&
-          COMPARISON.has(argument.operator) &&
-          (timeAgainstFixed(
-            /** @type {AnyNode} */ (argument.left),
-            argument.right
-          ) ||
-            timeAgainstFixed(
-              argument.right,
-              /** @type {AnyNode} */ (argument.left)
-            ))
-        ) {
-          context.report({ node, messageId: 'fixedTimeLimit' });
+        const { callee } = node;
+        if (isAssert(callee)) {
+          if (upperBoundComparison(node.arguments[0], true))
+            context.report({ node, messageId: 'fixedTimeLimit' });
           return;
         }
-        const { callee } = node;
         if (
           callee.type !== 'MemberExpression' ||
           callee.computed ||
@@ -332,15 +394,36 @@ const fixedTimeLimit = {
         )
           return;
         const matcher = callee.property.name;
-        const subject = expectCall(/** @type {AnyNode} */ (callee.object));
-        if (!subject || subject.callee.type !== 'Identifier') return;
+        let object = /** @type {AnyNode} */ (callee.object);
+        let negated = false;
+        while (
+          object.type === 'MemberExpression' &&
+          !object.computed &&
+          object.property.type === 'Identifier' &&
+          object.property.name === 'not'
+        ) {
+          negated = !negated;
+          object = /** @type {AnyNode} */ (object.object);
+        }
+        const subject = expectCall(object);
+        if (!subject) return;
         const value = /** @type {AnyNode | undefined} */ (subject.arguments[0]);
         const bound = /** @type {AnyNode | undefined} */ (node.arguments[0]);
-        if (
-          (UPPER_BOUND.test(matcher) && timeAgainstFixed(value, bound)) ||
-          (LOWER_BOUND.test(matcher) && timeAgainstFixed(bound, value))
-        )
-          context.report({ node, messageId: 'fixedTimeLimit' });
+        const upper = UPPER_BOUND.test(matcher)
+          ? !negated
+          : LOWER_BOUND.test(matcher)
+            ? negated
+            : undefined;
+        const flagged =
+          upper === undefined
+            ? upperBoundComparison(
+                value,
+                assertsFalse(matcher, bound) === negated
+              )
+            : upper
+              ? timeAgainstFixed(value, bound)
+              : timeAgainstFixed(bound, value);
+        if (flagged) context.report({ node, messageId: 'fixedTimeLimit' });
       }
     };
   }
@@ -355,20 +438,22 @@ const fileUrlPathname = {
   },
   create(context) {
     const seen = new Set();
-    /** @param {AnyNode} raw @returns {boolean} */
+    /** @param {AnyNode | undefined} raw @returns {boolean} */
     const isModuleUrl = (raw) => {
+      if (!raw || raw.type === 'SpreadElement') return false;
       const node = unwrap(raw);
       if (isImportMetaUrl(node)) return true;
       if (
         node.type === 'NewExpression' &&
         node.callee.type === 'Identifier' &&
         node.callee.name === 'URL'
-      )
-        return node.arguments.some(
-          (arg) =>
-            arg.type !== 'SpreadElement' &&
-            isModuleUrl(/** @type {AnyNode} */ (arg))
-        );
+      ) {
+        const [input, base] = /** @type {AnyNode[]} */ (node.arguments);
+        if (isModuleUrl(input)) return true;
+        if (!isModuleUrl(base)) return false;
+        const scheme = input && schemeOf(input);
+        return scheme === undefined || scheme === 'file';
+      }
       if (node.type !== 'Identifier') return false;
       const variable = findVariable(
         context.sourceCode.getScope(node),
@@ -376,8 +461,7 @@ const fileUrlPathname = {
       );
       if (!variable || seen.has(variable)) return false;
       seen.add(variable);
-      const values = writtenValues(variable);
-      const result = values.length > 0 && values.every(isModuleUrl);
+      const result = writtenValues(variable).some(isModuleUrl);
       seen.delete(variable);
       return result;
     };
@@ -390,6 +474,25 @@ const fileUrlPathname = {
           isModuleUrl(/** @type {AnyNode} */ (node.object))
         )
           context.report({ node, messageId: 'fileUrlPathname' });
+      },
+      ObjectPattern(node) {
+        const property = node.properties.find(
+          (candidate) => propertyName(candidate) === 'pathname'
+        );
+        const parent = /** @type {AnyNode} */ (node).parent;
+        const source =
+          parent?.type === 'VariableDeclarator' && parent.id === node
+            ? parent.init
+            : (parent?.type === 'AssignmentExpression' ||
+                  parent?.type === 'AssignmentPattern') &&
+                parent.left === node
+              ? parent.right
+              : undefined;
+        if (
+          property &&
+          isModuleUrl(/** @type {AnyNode | undefined} */ (source))
+        )
+          context.report({ node: property, messageId: 'fileUrlPathname' });
       }
     };
   }

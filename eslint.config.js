@@ -61,7 +61,10 @@ export default defineConfig(
     }
   },
   {
-    files: ['**/*.test.ts'],
+    files: [
+      '**/*.{test,spec}.{js,jsx,ts,tsx,mjs,cjs,mts,cts}',
+      '**/*_{test,spec}.{js,jsx,ts,tsx,mjs,cjs,mts,cts}'
+    ],
     rules: { 'clausewise/fast-lane-imports': 'error' }
   },
   {

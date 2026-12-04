@@ -151,6 +151,26 @@ expect(Number(nanos) / 1e6).toBeLessThan(500); // flagged
 run();
 expect((Bun.nanoseconds() - started) / 1e6).toBeLessThan(500); // flagged
 `
+    ],
+    [
+      'an upper bound written with .not',
+      'src/lib/import/text.test.ts',
+      `const started = performance.now();
+run();
+const elapsed = performance.now() - started;
+expect(elapsed).not.toBeGreaterThan(500); // flagged
+expect(500).not.toBeLessThanOrEqual(elapsed); // flagged
+expect(elapsed).not.not.toBeLessThan(500); // flagged
+`
+    ],
+    [
+      'an upper bound written as a negated lower bound',
+      'src/lib/import/text.test.ts',
+      `const started = performance.now();
+run();
+const elapsed = performance.now() - started;
+assert(!(elapsed >= 1000)); // flagged
+`
     ]
   ]);
 
@@ -219,6 +239,49 @@ expect(elapsed).toBeLessThan(base * 3);
       'src/lib/reader/anchor.ts',
       `export const due = (last: number) => performance.now() - last >= 500;
 `
+    ],
+    [
+      'a time-named member property',
+      'src/lib/reader/anchor.test.ts',
+      `expect(opts.delayMs).toBeLessThan(500);
+expect(rows[0].endTime).toBeLessThanOrEqual(1000);
+expect(caption.durationMs).toBeGreaterThan(5000);
+`
+    ],
+    [
+      'a time-named binding read from a property',
+      'src/lib/reader/anchor.test.ts',
+      `const { durationMs } = caption;
+const delayMs = opts.delayMs;
+const check = ({ endTime }: Row) => expect(endTime).toBeLessThan(1000);
+expect(durationMs).toBeLessThan(5000);
+expect(delayMs).toBeLessThan(500);
+`
+    ],
+    [
+      'a lower bound on a time',
+      'src/lib/reader/anchor.test.ts',
+      `const started = performance.now();
+await wait(500);
+const elapsed = performance.now() - started;
+expect(elapsed >= 500).toBe(true);
+expect(scrollTime > 0).toBeTruthy();
+expect(0 < elapsed).toEqual(true);
+expect(elapsed < 500).toBe(false);
+expect(elapsed < 500).not.toBe(true);
+assert(elapsed >= 500);
+assert.ok(!(elapsed < 500));
+`
+    ],
+    [
+      'a lower bound written with .not',
+      'src/lib/reader/anchor.test.ts',
+      `const started = performance.now();
+await wait(500);
+const elapsed = performance.now() - started;
+expect(elapsed).not.toBeLessThan(500);
+expect(500).not.toBeGreaterThan(elapsed);
+`
     ]
   ]);
 });
@@ -274,6 +337,31 @@ const fixturePath = (name: string) => new URL(name, FIXTURES).pathname; // flagg
 
 <img src={icon} alt="" />
 `
+    ],
+    [
+      'a file: URL resolved against a module URL',
+      'scripts/fixtures.ts',
+      `const path = new URL('file:///tmp/a b.pdf', import.meta.url).pathname; // flagged
+`
+    ],
+    [
+      'a destructured pathname of a module URL',
+      'scripts/fixtures.ts',
+      `const { pathname } = new URL('fixture.pdf', import.meta.url); // flagged
+const url = new URL('fixture.pdf', import.meta.url);
+const { pathname: file } = url; // flagged
+let other;
+({ pathname: other } = url); // flagged
+`
+    ],
+    [
+      'a module URL binding read before a later reassignment',
+      'scripts/fixtures.ts',
+      `import { readFileSync } from 'node:fs';
+let url = new URL('fixture.pdf', import.meta.url);
+readFileSync(url.pathname); // flagged
+url = new URL('https://example.com');
+`
     ]
   ]);
 
@@ -302,11 +390,41 @@ const fixturePath = (name: string) => new URL(name, FIXTURES).pathname; // flagg
       `import { fileURLToPath } from 'node:url';
 const root = fileURLToPath(new URL('..', import.meta.url));
 `
+    ],
+    [
+      'an absolute web URL with a module URL base it does not use',
+      'src/routes/page.ts',
+      `export const chapter = new URL('https://example.com/chapter', import.meta.url).pathname;
+export const asset = (host: string) => new URL(\`https://\${host}/a\`, import.meta.url).pathname;
+const page = new URL(' HTTPS://example.com/b', import.meta.url);
+export const { pathname } = page;
+`
+    ],
+    [
+      'a destructured pathname of the page URL',
+      'src/routes/page.ts',
+      `const { pathname } = new URL(location.href);
+export const here = pathname;
+`
     ]
   ]);
 });
 
+const discoveredByBunTest = ['.test', '_test', '.spec', '_spec'].flatMap(
+  (suffix) =>
+    ['js', 'jsx', 'ts', 'tsx', 'mjs', 'cjs', 'mts', 'cts'].map(
+      (extension): Case => [
+        `a jsdom import in a ${suffix}.${extension} file`,
+        `src/lib/import/html${suffix}.${extension}`,
+        extension === 'cjs'
+          ? "const { JSDOM } = require('jsdom'); // flagged\n"
+          : "import { JSDOM } from 'jsdom'; // flagged\n"
+      ]
+    )
+);
+
 describe('clausewise/fast-lane-imports', () => {
+  expectFlagged('fast-lane-imports', discoveredByBunTest);
   expectFlagged('fast-lane-imports', [
     [
       'the ESLint import at ui-lint.test.ts:4 in f90af9d',
@@ -363,6 +481,12 @@ export type Window = DOMWindow | JSDOM['window'];
       'src/lib/import/index.verify.ts',
       `import { JSDOM } from 'jsdom';
 const pdfjs = await import('pdfjs-dist');
+`
+    ],
+    [
+      'jsdom in a file bun test does not discover',
+      'src/lib/import/html.tests.ts',
+      `import { JSDOM } from 'jsdom';
 `
     ]
   ]);
