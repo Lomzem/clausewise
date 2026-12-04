@@ -30,6 +30,9 @@ test.each([
   expect(pillErrors).not.toEqual([]);
 });
 
-test('allows a round icon button with no text', async () => {
-  expect(await lintAsAppMarkup('icon-button.svelte')).toEqual([]);
-});
+test.each(['icon-button.svelte', 'sized-icon-button.svelte'])(
+  'allows %s, a round icon button with no text',
+  async (fixture) => {
+    expect(await lintAsAppMarkup(fixture)).toEqual([]);
+  }
+);

@@ -39,7 +39,7 @@ export default defineConfig({
         message: NO_PILLS
       },
       {
-        selector: `SvelteElement:has(SvelteMustacheTag) ${ROUND_CLASS}`,
+        selector: `SvelteElement:has(SvelteMustacheTag:not(SvelteAttribute SvelteMustacheTag)) ${ROUND_CLASS}`,
         message: NO_PILLS
       }
     ]
