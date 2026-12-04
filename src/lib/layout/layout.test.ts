@@ -43,6 +43,11 @@ describe('layoutParagraph is lossless', () => {
     );
   });
 
+  it('wraps a 20,000-word paragraph one word per line', () => {
+    const lines = layoutParagraph('x '.repeat(20_000), { maxChars: 1 });
+    expect(lines).toHaveLength(20_000);
+  });
+
   it('returns no lines for blank text', () => {
     expect(layoutParagraph(' \n\t ', { maxChars: 40 })).toEqual([]);
   });

@@ -47,6 +47,21 @@ describe('layout engine, comprehensive lane', () => {
     expect(median).toBeLessThan(500);
   }, 30_000);
 
+  it('wraps one 100,000-character paragraph in linear time', () => {
+    const text = 'x '.repeat(50_000);
+    for (const maxChars of [1, 40]) {
+      const started = performance.now();
+      const lines = layoutParagraph(text, { maxChars });
+      const elapsed = performance.now() - started;
+      console.info(
+        `one ${text.length}-character paragraph at maxChars ${maxChars}: ${lines.length} lines in ${elapsed.toFixed(0)} ms`
+      );
+      expect(rebuild(lines)).toBe(normalize(text));
+      expect(overlongLineWithManyWords(lines, maxChars)).toBe(false);
+      expect(elapsed).toBeLessThan(500);
+    }
+  });
+
   it('keeps every character of the public-domain chapter', () => {
     for (const paragraph of paragraphs) {
       const lines = layoutParagraph(paragraph, { maxChars: 40 });
