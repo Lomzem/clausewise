@@ -6,6 +6,14 @@ Live at https://lomzem.github.io/clausewise/. In Safari, tap Share, then Add to 
 
 This is the scaffold. Paste, blog URL, PDF, and EPUB input come in later releases.
 
+## Blog fetch Worker
+
+Most blogs do not allow cross-origin reads, so the app imports articles through its own Cloudflare Worker at `https://clausewise-fetch.lawjaylee1.workers.dev/?url=<encoded URL>`. It fetches public `http(s)` pages without cookies or credentials, follows at most 5 redirects, and accepts only HTML up to 5 MiB within 10 s. It returns the page as UTF-8 HTML with the final URL in `X-Final-URL`, or a JSON `{ "error": ... }` with a 4xx or 5xx status.
+
+The endpoint is public: any client outside a browser can call it with any `Origin` header. The origin check only limits which browser origins get a CORS grant: `https://lomzem.github.io`, and `http://localhost` or `http://127.0.0.1` on any port. A request with any other `Origin`, or none, gets 403 with no CORS header. Cloudflare platform errors, such as error 1102 when the Worker exceeds its resource limits, also carry no CORS header. In both cases the browser reports a network error, not the JSON body.
+
+Privacy: the Worker sees each article URL you import. It stores nothing and keeps no logs beyond Cloudflare's defaults; Workers observability is off.
+
 ## Develop
 
 ```sh
@@ -15,13 +23,13 @@ bun run dev
 
 ## Checks
 
-| Command                    | What it runs                                                                                                       | Budget                            |
-| -------------------------- | ------------------------------------------------------------------------------------------------------------------ | --------------------------------- |
-| `bun run ci`               | Fast lane: oxfmt check, ESLint with @shadcn/lint, svelte-check, service worker type check, `bun test`, in parallel | 10 s, enforced in CI and pre-push |
-| `bun run verify`           | Comprehensive lane: the fast lane, `vite build`, and the Playwright WebKit iPhone e2e suite                        | 5 min in CI                       |
-| `bun run verify:container` | The comprehensive lane, with e2e in the Playwright Docker image, for hosts without WebKit's Ubuntu libraries       |                                   |
-| `bun run format`           | Format every file with oxfmt                                                                                       |                                   |
+| Command                    | What it runs                                                                                                                         | Budget                            |
+| -------------------------- | ------------------------------------------------------------------------------------------------------------------------------------ | --------------------------------- |
+| `bun run ci`               | Fast lane: oxfmt check, ESLint with @shadcn/lint, svelte-check, service worker and fetch Worker type checks, `bun test`, in parallel | 10 s, enforced in CI and pre-push |
+| `bun run verify`           | Comprehensive lane: the fast lane, `vite build`, and the Playwright WebKit iPhone e2e suite                                          | 5 min in CI                       |
+| `bun run verify:container` | The comprehensive lane, with e2e in the Playwright Docker image, for hosts without WebKit's Ubuntu libraries                         |                                   |
+| `bun run format`           | Format every file with oxfmt                                                                                                         |                                   |
 
 To build for GitHub Pages locally, set `BASE_PATH=/clausewise` for both `bun run build` and `bun run test:e2e`.
 
-Pushes to `main` deploy to GitHub Pages after both lanes pass.
+Pushes to `main` deploy the app to GitHub Pages and the fetch Worker to Cloudflare after both lanes pass.
