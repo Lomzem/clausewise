@@ -1,4 +1,11 @@
-import { afterAll, beforeAll, describe, expect, test } from 'bun:test';
+import {
+  afterAll,
+  beforeAll,
+  beforeEach,
+  describe,
+  expect,
+  test
+} from 'bun:test';
 import { handle, MAX_BODY_BYTES } from './handler';
 import worker from './index';
 
@@ -40,6 +47,7 @@ const stalled = () =>
   });
 
 let loopHits = 0;
+const attempts: string[] = [];
 let server: ReturnType<typeof Bun.serve>;
 const realFetch = globalThis.fetch;
 
@@ -61,8 +69,7 @@ const routes: Record<
   '/b.example/final': () => html('<h1>final</h1>'),
   '/a.example/to-metadata': () =>
     redirect('http://169.254.169.254/latest/meta-data/'),
-  '/a.example/to-loopback': () =>
-    redirect(`http://127.0.0.1:${server.port}/b.example/final`),
+  '/a.example/to-loopback': () => redirect('http://127.0.0.1/b.example/final'),
   '/a.example/to-ftp': () => redirect('ftp://b.example/file'),
   '/a.example/loop': () => {
     loopHits++;
@@ -109,6 +116,7 @@ beforeAll(() => {
   globalThis.fetch = Object.assign(
     (input: string | URL | Request, init?: RequestInit) => {
       const url = new URL(input instanceof Request ? input.url : input);
+      attempts.push(url.href);
       if (!url.hostname.endsWith('.example')) {
         return Promise.reject(new Error(`unrouted upstream ${url.href}`));
       }
@@ -120,6 +128,10 @@ beforeAll(() => {
     },
     { preconnect: realFetch.preconnect }
   );
+});
+
+beforeEach(() => {
+  attempts.length = 0;
 });
 
 afterAll(() => {
@@ -200,6 +212,7 @@ describe('request validation', () => {
     expect(response.status).toBe(400);
     expect(response.headers.get('Access-Control-Allow-Origin')).toBe(PAGES);
     await errorOf(response);
+    expect(attempts).toEqual([]);
   });
 });
 
@@ -238,14 +251,20 @@ describe('upstream fetch', () => {
       'https://b.example/final?x=1'
     );
     expect(await response.text()).toBe('<h1>final</h1>');
+    expect(attempts).toEqual([
+      'https://a.example/hop',
+      'https://b.example/hop',
+      'https://b.example/final?x=1'
+    ]);
   });
 
   test.each(['to-metadata', 'to-loopback', 'to-ftp'])(
-    'rejects a redirect %s with 400',
+    'rejects a redirect %s with 400 without requesting it',
     async (path) => {
       const response = await worker.fetch(proxied(`https://a.example/${path}`));
       expect(response.status).toBe(400);
       await errorOf(response);
+      expect(attempts).toEqual([`https://a.example/${path}`]);
     }
   );
 
