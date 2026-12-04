@@ -58,15 +58,14 @@ export const importPdf = (
         new UnsupportedFile({
           message:
             cause instanceof PasswordException
-              ? 'This PDF is password-protected. Remove the password and choose it again.'
+              ? 'This PDF is password-protected.'
               : "This PDF is damaged and can't be opened."
         })
     });
     const paragraphs = paragraphsFromPages(pages);
     if (paragraphs.length === 0) {
       return yield* new ScannedPdf({
-        message:
-          'This PDF has no selectable text. It may be a scan; run text recognition on it first.'
+        message: 'This PDF has no selectable text.'
       });
     }
     return {

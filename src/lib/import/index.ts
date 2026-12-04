@@ -33,7 +33,7 @@ const importLink = (input: string) =>
     const url = parseLink(input);
     if (url === undefined) {
       return yield* new InvalidUrl({
-        message: "That isn't a web link. Check it and try again."
+        message: "That isn't a web link."
       });
     }
     const { importArticle } = yield* Effect.promise(() => import('./article'));
@@ -44,7 +44,7 @@ const importFile = (file: File) =>
   Effect.gen(function* () {
     if (file.size > MAX_FILE_BYTES) {
       return yield* new TooLarge({
-        message: 'This file is too large to open. Choose a file under 100 MB.'
+        message: 'This file is too large to open.'
       });
     }
     const bytes = new Uint8Array(
@@ -68,7 +68,7 @@ const importFile = (file: File) =>
         );
       default:
         return yield* new UnsupportedFile({
-          message: "This file can't be read. Choose a PDF, EPUB, or text file."
+          message: "This file isn't a PDF, EPUB, or text file."
         });
     }
   });

@@ -156,8 +156,7 @@ export const importEpub = (
     const entries = yield* readMarkupEntries(bytes);
     if (isProtected(entries)) {
       return yield* new ProtectedEpub({
-        message:
-          'This EPUB is copy-protected. Choose a book without DRM, such as one from Project Gutenberg.'
+        message: 'This EPUB is copy-protected.'
       });
     }
     const { title, order } = yield* readPackage(entries);

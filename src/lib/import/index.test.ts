@@ -11,7 +11,7 @@ import { Effect, Result } from 'effect';
 import { JSDOM } from 'jsdom';
 import type { Source } from '#lib/document.js';
 import { TEST_FETCH_PROXY } from '../../../scripts/test-modules';
-import { importSource } from './index';
+import { importSource, runImport } from './index';
 import {
   chapter,
   CONTAINER,
@@ -19,7 +19,8 @@ import {
   MIMETYPE,
   packageDocument,
   rawZip,
-  zip
+  zip,
+  type ZipEntry
 } from './test-files';
 
 const { window } = new JSDOM('');
@@ -36,13 +37,96 @@ const file = (bytes: Uint8Array<ArrayBuffer>, name: string): Source => ({
   file: new File([bytes], name)
 });
 
+const fixture = (name: string) =>
+  new Uint8Array(
+    readFileSync(new URL(`../../../e2e/fixtures/${name}`, import.meta.url))
+  );
+
+describe('text and files', () => {
+  test.each([
+    [
+      'blank text',
+      { kind: 'text', text: ' \n\n ' },
+      'EmptyText',
+      'There is no text to read.'
+    ],
+    [
+      'a non-link',
+      { kind: 'link', url: 'not a link' },
+      'InvalidUrl',
+      "That isn't a web link."
+    ],
+    [
+      'a blank .txt',
+      file(new TextEncoder().encode('\n \n'), 'blank.txt'),
+      'EmptyText',
+      'This file has no text to read.'
+    ],
+    [
+      'a PNG named .pdf',
+      file(Uint8Array.of(0x89, 0x50, 0x4e, 0x47, 0x00), 'scan.pdf'),
+      'UnsupportedFile',
+      "This file isn't a PDF, EPUB, or text file."
+    ]
+  ] as const)('fails %s with %s', async (_name, source, tag, message) => {
+    expect(await failure(source)).toEqual({ tag, message });
+  });
+
+  test('fails with TooLarge for a file over 100 MB before reading it', async () => {
+    expect(
+      await failure(file(new Uint8Array(100 * 1024 * 1024 + 1), 'big.txt'))
+    ).toEqual({ tag: 'TooLarge', message: 'This file is too large to open.' });
+  });
+
+  test('reports a defect as an UnsupportedFile that could not be opened', async () => {
+    const unreadable = Object.assign(new File(['text'], 'notes.txt'), {
+      arrayBuffer: () => Promise.reject(new Error('the disk went away'))
+    });
+    expect(await runImport({ kind: 'file', file: unreadable })).toEqual({
+      ok: false,
+      error: expect.objectContaining({
+        _tag: 'UnsupportedFile',
+        message: "This couldn't be opened."
+      })
+    });
+  });
+});
+
+describe('PDF', () => {
+  const pdf = (text: string) => new TextEncoder().encode(text);
+  const BLANK_PAGE = `%PDF-1.4
+1 0 obj <</Type /Catalog /Pages 2 0 R>> endobj
+2 0 obj <</Type /Pages /Kids [3 0 R] /Count 1>> endobj
+3 0 obj <</Type /Page /Parent 2 0 R /MediaBox [0 0 200 200]>> endobj
+trailer <</Root 1 0 R>>
+%%EOF`;
+
+  test('fails with ScannedPdf when no page has selectable text', async () => {
+    expect(await failure(file(pdf(BLANK_PAGE), 'scan.pdf'))).toEqual({
+      tag: 'ScannedPdf',
+      message: 'This PDF has no selectable text.'
+    });
+  });
+
+  test('fails with UnsupportedFile for a password-protected PDF', async () => {
+    expect(await failure(file(fixture('locked.pdf'), 'locked.pdf'))).toEqual({
+      tag: 'UnsupportedFile',
+      message: 'This PDF is password-protected.'
+    });
+  });
+
+  test('fails with UnsupportedFile for a damaged PDF', async () => {
+    expect(await failure(file(pdf('%PDF-1.4\ngarbage'), 'bad.pdf'))).toEqual({
+      tag: 'UnsupportedFile',
+      message: "This PDF is damaged and can't be opened."
+    });
+  });
+});
+
 describe('EPUB', () => {
   test('opens the Gutenberg fixture with chapters in spine order', async () => {
-    const bytes = readFileSync(
-      new URL('../../../e2e/fixtures/alice.epub', import.meta.url)
-    );
     const doc = await Effect.runPromise(
-      importSource(file(new Uint8Array(bytes), 'alice.epub'))
+      importSource(file(fixture('alice.epub'), 'alice.epub'))
     );
     expect(doc.title).toBe("Alice's Adventures in Wonderland");
     expect(
@@ -79,6 +163,42 @@ describe('EPUB', () => {
     console.log(
       `zip bomb rejected in ${(performance.now() - start).toFixed(0)} ms`
     );
+  });
+
+  const book = (extra: readonly ZipEntry[]) =>
+    zip([
+      MIMETYPE,
+      CONTAINER,
+      ...extra,
+      packageDocument('Book', [{ id: 'one', href: 'one.xhtml' }]),
+      chapter('OEBPS/one.xhtml', 'One', 'The first chapter.')
+    ]);
+  const encryption = (algorithm: string): ZipEntry => ({
+    name: 'META-INF/encryption.xml',
+    data: `<?xml version="1.0"?>
+<encryption xmlns="urn:oasis:names:tc:opendocument:xmlns:container" xmlns:enc="http://www.w3.org/2001/04/xmlenc#">
+  <enc:EncryptedData><enc:EncryptionMethod Algorithm="${algorithm}"/>
+    <enc:CipherData><enc:CipherReference URI="OEBPS/one.xhtml"/></enc:CipherData>
+  </enc:EncryptedData>
+</encryption>`
+  });
+
+  test('fails with ProtectedEpub when a chapter is encrypted', async () => {
+    const epub = book([
+      encryption('http://www.w3.org/2001/04/xmlenc#aes128-cbc')
+    ]);
+    expect(await failure(file(epub, 'drm.epub'))).toEqual({
+      tag: 'ProtectedEpub',
+      message: 'This EPUB is copy-protected.'
+    });
+  });
+
+  test('opens an EPUB whose only encryption is font obfuscation', async () => {
+    const epub = book([encryption('http://www.idpf.org/2008/embedding')]);
+    const doc = await Effect.runPromise(importSource(file(epub, 'fonts.epub')));
+    expect(doc.sections).toEqual([
+      { title: 'One', paragraphs: ['The first chapter.'] }
+    ]);
   });
 
   test('fails with MalformedEpub when a manifest href has a broken percent escape', async () => {

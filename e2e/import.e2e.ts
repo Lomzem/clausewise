@@ -246,7 +246,7 @@ test('a file that is not a PDF, EPUB, or text is rejected even with a .pdf name'
     )
   });
   await expect(page.getByRole('alert')).toHaveText(
-    "This file can't be read. Choose a PDF, EPUB, or text file."
+    "This file isn't a PDF, EPUB, or text file."
   );
   await expectOnlyChrome(page, CHOICES);
   await shot(page, 'rejected-file');
