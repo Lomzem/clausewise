@@ -1,6 +1,6 @@
 # clausewise
 
-A free iPhone Home Screen app that reformats prose for easier reading. Each clause gets its own row, indented by syntactic depth, with part-of-speech coloring and adjustable typography. All parsing runs on the device.
+A free iPhone Home Screen app that reformats prose for easier reading. Each clause gets its own row, indented by syntactic depth, with indent guides, line numbers, sparse semantic cue highlighting, and adjustable typography. All parsing runs on the device.
 
 Live at https://lomzem.github.io/clausewise/. In Safari, tap Share, then Add to Home Screen.
 

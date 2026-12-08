@@ -14,6 +14,7 @@ export type Settings = {
   readonly width: ColumnWidth;
   readonly font: Font;
   readonly colors: boolean;
+  readonly numbers: boolean;
 };
 
 export const defaultSettings: Settings = {
@@ -21,7 +22,8 @@ export const defaultSettings: Settings = {
   spacing: 'normal',
   width: 'medium',
   font: 'mono',
-  colors: true
+  colors: true,
+  numbers: true
 };
 
 const STORAGE_KEY = 'clausewise:reader-settings:2';
@@ -51,7 +53,11 @@ export const parseSettings = (raw: unknown): Settings => {
     colors:
       typeof fields.colors === 'boolean'
         ? fields.colors
-        : defaultSettings.colors
+        : defaultSettings.colors,
+    numbers:
+      typeof fields.numbers === 'boolean'
+        ? fields.numbers
+        : defaultSettings.numbers
   };
 };
 

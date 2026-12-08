@@ -47,6 +47,42 @@
     });
   });
 
+  const paragraphCount = $derived(
+    (doc?.sections ?? []).reduce(
+      (total, section) => total + section.paragraphs.length,
+      0
+    )
+  );
+
+  const lineStarts = $derived.by(() => {
+    const starts: (number | undefined)[] = [];
+    let next: number | undefined = 1;
+    for (let index = 0; index < paragraphCount; index += 1) {
+      starts.push(next);
+      const lines = rows.get(index);
+      if (lines === undefined) next = undefined;
+      else if (next !== undefined) next += lines.length;
+    }
+    return starts;
+  });
+
+  const estimatedLines = $derived(
+    Math.ceil(
+      (doc?.sections ?? []).reduce(
+        (sum, section) =>
+          sum + section.paragraphs.reduce((acc, text) => acc + text.length, 0),
+        0
+      ) / 15
+    )
+  );
+
+  const lineDigits = $derived.by(() => {
+    let known = 0;
+    for (const lines of rows.values()) known += lines.length;
+    const maxLine = Math.max(known, estimatedLines, 1);
+    return Math.min(5, Math.max(2, String(maxLine).length));
+  });
+
   const firstEndingBelow = (y: number) => {
     let low = 0;
     let high = paragraphs.length;
@@ -330,6 +366,8 @@
   data-width={settings.width}
   data-font={settings.font}
   data-colors={settings.colors ? 'on' : 'off'}
+  data-numbers={settings.numbers ? 'on' : 'off'}
+  data-digits={lineDigits}
   class="min-h-svh"
 >
   <header
@@ -382,14 +420,18 @@
             {#each section.paragraphs as text, within (within)}
               {@const index = offsets[at]! + within}
               {@const lines = rows.get(index)}
+              {@const lineStart = lineStarts[index]}
               <p
                 bind:this={paragraphs[index]}
                 data-rows={lines === undefined ? undefined : ''}
               >
                 {#if lines === undefined}{#each textRuns(text) as run, part (part)}{run}{/each}{:else}{#each lines as line, row (row)}<span
                       data-depth={line.depth}
+                      data-line={lineStart === undefined
+                        ? undefined
+                        : lineStart + row}
                       >{#each line.tokens as token, word (word)}<span
-                          data-role={token.role}>{token.text}</span
+                          data-cue={token.cue}>{token.text}</span
                         >{token.spaceAfter ? ' ' : ''}{/each}</span
                     >{/each}{/if}
               </p>

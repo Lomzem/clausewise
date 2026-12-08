@@ -36,6 +36,9 @@ const LONG_LINK = [
   `Read https://example.com/${'archive/'.repeat(40)}chapter-one.html before Monday.`,
   'The second paragraph is ordinary prose that wraps the usual way.'
 ].join('\n\n');
+const WRAPPED_NESTED = `She stayed at the desk because https://example.com/${'archive/'.repeat(12)}chapter-one.html had not loaded yet.`;
+const ALL_CUES =
+  'Holmes did not send the PDF (draft 2) because "urgent" reports arrived on 12 March.';
 const VERY_LONG = [
   SHORT,
   'Holmes said nothing, and the fire burned low. '.repeat(24_800),
@@ -59,6 +62,9 @@ const SHEET_TEXT = [
   'Word colors',
   'On',
   'Off',
+  'Line numbers',
+  'On',
+  'Off',
   'Close'
 ];
 
@@ -79,6 +85,9 @@ const visibleLines = async (locator: Locator) =>
     .split('\n')
     .map((line) => line.trim())
     .filter((line) => line !== '');
+
+const markerText = (content: string) =>
+  content.match(/^"([^"]*)"(?:\s*\/\s*"")?$/)?.[1];
 
 const colorOf = (page: Page, value: string) =>
   page.evaluate((value) => {
@@ -137,6 +146,11 @@ const openSettings = async (page: Page) => {
   );
   return sheet;
 };
+
+const toggleIn = (sheet: Locator, group: string, option: string) =>
+  sheet
+    .getByRole('group', { name: group })
+    .getByRole('radio', { name: option, exact: true });
 
 const scrollSheetToBottom = (sheet: Locator) =>
   sheet.evaluate((dialog) => {
@@ -214,32 +228,61 @@ test('text shows at once and each paragraph becomes indented, colored rows when 
   const indents = await rows(page).evaluateAll((elements) =>
     elements.map((row) => ({
       depth: Number(row.getAttribute('data-depth')),
-      left: row.firstElementChild!.getBoundingClientRect().left
+      left: row.firstElementChild!.getBoundingClientRect().left,
+      guide: getComputedStyle(row).backgroundImage
     }))
   );
   const leftAt = (depth: number) =>
     indents.find((row) => row.depth === depth)?.left;
   expect(new Set(indents.map((row) => row.depth)).size).toBeGreaterThan(1);
-  for (const { depth, left } of indents) {
+  for (const { depth, left, guide } of indents) {
     for (const other of indents.filter((row) => row.depth < depth))
       expect(left).toBeGreaterThan(other.left);
     expect(left).toBe(leftAt(depth));
+    if (depth === 0) expect(guide).toBe('none');
+    else expect(guide).not.toBe('none');
   }
 
-  const roleColor = (role: string) =>
+  const lineNumbers = await rows(page).evaluateAll((elements) =>
+    elements.map((row) => ({
+      line: row.getAttribute('data-line'),
+      marker: getComputedStyle(row, '::before').content
+    }))
+  );
+  expect(lineNumbers.map((entry) => entry.line)).toEqual(
+    Array.from({ length: lineNumbers.length }, (_, index) => String(index + 1))
+  );
+  for (const { line, marker } of lineNumbers)
+    expect(markerText(marker)).toBe(line);
+
+  const firstParagraphAria = await paragraphs(page).first().ariaSnapshot();
+  expect(firstParagraphAria).toContain('When the rain stopped');
+  expect(firstParagraphAria).not.toMatch(/\b1\s+When the rain stopped/);
+
+  const cueColor = (cue: string) =>
     article(page)
-      .locator(`[data-role="${role}"]`)
+      .locator(`[data-cue="${cue}"]`)
       .first()
       .evaluate((token) => getComputedStyle(token).color);
   const foreground = await colorOf(page, 'var(--color-foreground)');
-  expect(await roleColor('noun')).toBe(
-    await colorOf(page, 'var(--color-pos-noun)')
+  expect(await cueColor('connector')).toBe(
+    await colorOf(page, 'var(--color-cue-connector)')
   );
-  expect(await roleColor('verb')).toBe(
-    await colorOf(page, 'var(--color-pos-verb)')
+  expect(await cueColor('negation')).toBe(
+    await colorOf(page, 'var(--color-cue-negation)')
   );
-  expect(await roleColor('noun')).not.toBe(foreground);
-  expect(await roleColor('punctuation')).toBe(foreground);
+  expect(await cueColor('name')).toBe(
+    await colorOf(page, 'var(--color-cue-name)')
+  );
+  expect(await cueColor('punctuation')).toBe(
+    await colorOf(page, 'var(--color-cue-punctuation)')
+  );
+  expect(await cueColor('connector')).not.toBe(foreground);
+  const uncued = article(page).locator('[data-depth] > span:not([data-cue])');
+  expect(await uncued.count()).toBeGreaterThan(5);
+  expect(
+    await uncued.first().evaluate((token) => getComputedStyle(token).color)
+  ).toBe(foreground);
   expect(await wrappedRows(page)).toEqual([]);
 });
 
@@ -311,6 +354,100 @@ test('rows near the viewport come first and the first visible text stays put as 
   expect(order.indexOf(top)).toBeLessThan(order.indexOf(top + 40));
   expect(order.indexOf(top)).toBeLessThan(order.indexOf(top - 40));
   expect(await wrappedRows(page)).toEqual([]);
+});
+
+test('resuming mid-document omits line numbers until earlier paragraphs finish, then numbers every row consecutively', async ({
+  page
+}) => {
+  await openText(page, 'chapter.txt', CHAPTER);
+  await laidOut(page);
+  await settled(page);
+  await scrollIntoLongParagraph(page);
+  const savedTop = await topParagraph(page);
+  expect(savedTop).toBeGreaterThan(20);
+
+  const release = await holdLayout(page);
+  await page.reload();
+  await expect(paragraphs(page).first()).toBeVisible();
+  await expect(rows(page)).toHaveCount(0);
+  expect(await topParagraph(page)).toBeGreaterThan(20);
+
+  await page.evaluate(() => {
+    const partial: {
+      firstLaidOut: boolean;
+      laidOutIndices: number[];
+      rows: { line: string | null; marker: string }[];
+    }[] = [];
+    Object.assign(window, { partial });
+    const all = [...document.querySelectorAll('article p')];
+    const observer = new MutationObserver((records) => {
+      if (!records.some((record) => record.attributeName === 'data-rows'))
+        return;
+      if (all[0]!.hasAttribute('data-rows')) return;
+      const laidOutParagraphs = all.filter((paragraph) =>
+        paragraph.hasAttribute('data-rows')
+      );
+      if (laidOutParagraphs.length === 0) return;
+      partial.push({
+        firstLaidOut: all[0]!.hasAttribute('data-rows'),
+        laidOutIndices: laidOutParagraphs.map((paragraph) =>
+          all.indexOf(paragraph)
+        ),
+        rows: laidOutParagraphs.flatMap((paragraph) =>
+          [...paragraph.querySelectorAll('[data-depth]')].map((row) => ({
+            line: row.getAttribute('data-line'),
+            marker: getComputedStyle(row, '::before').content
+          }))
+        )
+      });
+      observer.disconnect();
+    });
+    observer.observe(document.querySelector('article')!, {
+      subtree: true,
+      attributeFilter: ['data-rows']
+    });
+  });
+
+  release();
+  await laidOut(page);
+
+  const partial = await page.evaluate(
+    () =>
+      (
+        window as unknown as {
+          partial: {
+            firstLaidOut: boolean;
+            laidOutIndices: number[];
+            rows: { line: string | null; marker: string }[];
+          }[];
+        }
+      ).partial
+  );
+  expect(partial).toHaveLength(1);
+  expect(partial[0]!.firstLaidOut).toBe(false);
+  expect(partial[0]!.laidOutIndices.every((index) => index > 0)).toBe(true);
+  expect(partial[0]!.rows.length).toBeGreaterThan(0);
+  for (const row of partial[0]!.rows) {
+    expect(row.line).toBeNull();
+    expect(row.marker).toBe('none');
+  }
+
+  const byParagraph = await paragraphs(page).evaluateAll((elements) =>
+    elements.map((paragraph) =>
+      [...paragraph.querySelectorAll('[data-depth]')].map((row) =>
+        row.getAttribute('data-line')
+      )
+    )
+  );
+  expect(byParagraph.length).toBeGreaterThan(20);
+  let next = 1;
+  for (const lines of byParagraph) {
+    expect(lines.length).toBeGreaterThan(0);
+    for (const line of lines) {
+      expect(line).toBe(String(next));
+      next += 1;
+    }
+  }
 });
 
 test('row swaps after the first layout do not measure the column again', async ({
@@ -557,6 +694,139 @@ test('a long link stays inside the column', async ({ page }) => {
   expect(await overflow()).toBe(0);
 });
 
+test('a long document widens the line-number gutter and renders full-width markers on one line without overflow', async ({
+  page
+}) => {
+  const columnStartInset = () =>
+    page
+      .locator('[data-column]')
+      .evaluate((element) =>
+        Number.parseFloat(getComputedStyle(element).paddingInlineStart)
+      );
+
+  await openText(page, 'rain.txt', SHORT);
+  await laidOut(page);
+  await expect(page.locator('[data-reader]')).toHaveAttribute(
+    'data-digits',
+    '2'
+  );
+  const shortInset = await columnStartInset();
+
+  await openText(page, 'chapter.txt', CHAPTER);
+  await laidOut(page);
+  const digits = Number(
+    await page.locator('[data-reader]').getAttribute('data-digits')
+  );
+  expect(digits).toBeGreaterThanOrEqual(3);
+  const chapterInset = await columnStartInset();
+  expect(chapterInset).toBeGreaterThan(shortInset);
+
+  const expectedLine = String(10 ** (digits - 1));
+  const marker = await article(page)
+    .locator(`[data-depth][data-line="${expectedLine}"]`)
+    .evaluate((row, expected) => {
+      const style = getComputedStyle(row, '::before');
+      const rowStyle = getComputedStyle(row);
+      const rowLeft = row.getBoundingClientRect().left;
+      const offset = Number.parseFloat(style.left);
+      const boxWidth = Number.parseFloat(style.width);
+      const height = Number.parseFloat(style.height);
+      const rowLineHeight = Number.parseFloat(rowStyle.lineHeight);
+      const canvas = document.createElement('canvas');
+      const context = canvas.getContext('2d')!;
+      context.font = `${style.fontWeight} ${style.fontSize} ${style.fontFamily}`;
+      const textWidth = context.measureText(expected).width;
+      return {
+        content: style.content,
+        left: rowLeft + offset,
+        right: rowLeft + offset + boxWidth,
+        rowLeft,
+        boxWidth,
+        textWidth,
+        height,
+        rowLineHeight,
+        overflow:
+          document.documentElement.scrollWidth -
+          document.documentElement.clientWidth
+      };
+    }, expectedLine);
+  expect(markerText(marker.content)).toBe(expectedLine);
+  expect(marker.left).toBeGreaterThanOrEqual(0);
+  expect(marker.right).toBeLessThan(marker.rowLeft);
+  expect(marker.textWidth).toBeLessThanOrEqual(marker.boxWidth);
+  expect(marker.height).toBeLessThanOrEqual(marker.rowLineHeight * 1.1);
+  expect(marker.overflow).toBe(0);
+});
+
+test('a wrapped nested clause keeps full-height indent guides at each parent indent column', async ({
+  page
+}) => {
+  await openText(page, 'nested-link.txt', WRAPPED_NESTED);
+  await laidOut(page);
+
+  const measured = await rows(page).evaluateAll((elements) => {
+    const byDepth = new Map<number, number>();
+    for (const row of elements) {
+      const depth = Number(row.getAttribute('data-depth'));
+      if (!byDepth.has(depth))
+        byDepth.set(depth, row.firstElementChild!.getBoundingClientRect().left);
+    }
+    const wrapped = elements.filter((row) => {
+      const depth = Number(row.getAttribute('data-depth'));
+      const lineHeight = Number.parseFloat(getComputedStyle(row).lineHeight);
+      return (
+        depth >= 1 && row.getBoundingClientRect().height > lineHeight * 1.5
+      );
+    });
+    return {
+      overflow:
+        document.documentElement.scrollWidth -
+        document.documentElement.clientWidth,
+      wrapped: wrapped.map((row) => {
+        const style = getComputedStyle(row);
+        const depth = Number(row.getAttribute('data-depth'));
+        const rowLeft = row.getBoundingClientRect().left;
+        const sizes = style.backgroundSize
+          .split(',')
+          .map((part) => part.trim());
+        const positions = style.backgroundPosition.split(',').map((part) =>
+          part
+            .trim()
+            .split(/\s+/)
+            .map((value) => Number.parseFloat(value))
+        );
+        const expectedOffsets = Array.from(
+          { length: depth },
+          (_, level) => byDepth.get(level)! - rowLeft
+        );
+        return {
+          depth,
+          height: row.getBoundingClientRect().height,
+          lineHeight: Number.parseFloat(style.lineHeight),
+          backgroundImage: style.backgroundImage,
+          sizes,
+          positions,
+          expectedOffsets
+        };
+      })
+    };
+  });
+
+  expect(measured.overflow).toBe(0);
+  expect(measured.wrapped.length).toBeGreaterThan(0);
+  for (const row of measured.wrapped) {
+    expect(row.depth).toBeGreaterThanOrEqual(1);
+    expect(row.height).toBeGreaterThan(row.lineHeight * 1.5);
+    expect(row.backgroundImage).not.toBe('none');
+    for (const size of row.sizes) expect(size).toBe('1px 100%');
+    expect(row.positions).toHaveLength(row.depth);
+    row.positions.forEach(([x, y], level) => {
+      expect(x).toBeCloseTo(row.expectedOffsets[level]!, 0);
+      expect(y).toBe(0);
+    });
+  }
+});
+
 for (const [orientation, size] of [
   ['portrait', undefined],
   ['landscape', { width: 667, height: 320 }]
@@ -572,7 +842,7 @@ for (const [orientation, size] of [
     ).toBeInViewport();
     await expectVisibleTapTarget(sheet.getByRole('button', { name: 'Close' }));
     const controls = sheet.locator('button, [data-slot="toggle-group-item"]');
-    expect(await controls.count()).toBe(14);
+    expect(await controls.count()).toBe(16);
     for (const control of await controls.all()) {
       await control.scrollIntoViewIfNeeded();
       await expectVisibleTapTarget(control);
@@ -609,20 +879,22 @@ test('in landscape, a tap on any settings control at the edge of the scrolled sh
     await tapAfterScrollingToBottom(sheet.getByRole('button', { name }));
     expect((await fontSize()) > before, name).toBe(grows);
   }
-  for (const name of [
-    'Tight',
-    'Loose',
-    'Normal',
-    'Narrow',
-    'Wide',
-    'Medium',
-    'Literata',
-    'Geist',
-    'Geist Mono',
-    'Off',
-    'On'
-  ]) {
-    const radio = sheet.getByRole('radio', { name, exact: true });
+  for (const [group, name] of [
+    ['Line spacing', 'Tight'],
+    ['Line spacing', 'Loose'],
+    ['Line spacing', 'Normal'],
+    ['Column width', 'Narrow'],
+    ['Column width', 'Wide'],
+    ['Column width', 'Medium'],
+    ['Font', 'Literata'],
+    ['Font', 'Geist'],
+    ['Font', 'Geist Mono'],
+    ['Word colors', 'Off'],
+    ['Word colors', 'On'],
+    ['Line numbers', 'Off'],
+    ['Line numbers', 'On']
+  ] as const) {
+    const radio = toggleIn(sheet, group, name);
     await tapAfterScrollingToBottom(radio);
     await expect(radio).toBeChecked();
   }
@@ -673,14 +945,54 @@ test('the settings sheet changes type live, keeps the reading place, and remembe
   await sheet.getByRole('radio', { name: 'Literata' }).click();
   expect(await style('fontFamily')).toContain('Literata');
 
-  await sheet.getByRole('radio', { name: 'Off' }).click();
-  const noun = article(page).locator('[data-role="noun"]').first();
-  expect(await noun.evaluate((token) => getComputedStyle(token).color)).toBe(
-    await colorOf(page, 'var(--color-foreground)')
+  const colorsOff = toggleIn(sheet, 'Word colors', 'Off');
+  await colorsOff.click();
+  const cued = article(page).locator('[data-cue="connector"]').first();
+  const foreground = await colorOf(page, 'var(--color-foreground)');
+  expect(await cued.evaluate((token) => getComputedStyle(token).color)).toBe(
+    foreground
   );
 
-  await sheet.getByRole('radio', { name: 'Off' }).click();
-  await expect(sheet.getByRole('radio', { name: 'Off' })).toBeChecked();
+  await colorsOff.click();
+  await expect(colorsOff).toBeChecked();
+
+  await settled(page);
+  const placeBeforeNumbers = await firstVisibleCharacter(page);
+  const widthWithNumbers = await columnWidth();
+  const longestWithNumbers = await longestRow(page);
+  const numbersOff = toggleIn(sheet, 'Line numbers', 'Off');
+  const numbersOn = toggleIn(sheet, 'Line numbers', 'On');
+  await numbersOff.click();
+  expect(await columnWidth()).toBeGreaterThan(widthWithNumbers);
+  expect(
+    await rows(page)
+      .first()
+      .evaluate((row) => getComputedStyle(row, '::before').content)
+  ).toBe('none');
+  await expect.poll(() => longestRow(page)).toBeGreaterThan(longestWithNumbers);
+  await settled(page);
+  await expectSamePlace(page, placeBeforeNumbers, 'line numbers off');
+  await numbersOff.click();
+  await expect(numbersOff).toBeChecked();
+
+  await numbersOn.click();
+  expect(await columnWidth()).toBeCloseTo(widthWithNumbers, 0);
+  expect(
+    markerText(
+      await rows(page)
+        .first()
+        .evaluate((row) => getComputedStyle(row, '::before').content)
+    )
+  ).toBe('1');
+  await expect
+    .poll(() => longestRow(page))
+    .toBeLessThanOrEqual(longestWithNumbers);
+  await settled(page);
+  await expectSamePlace(page, placeBeforeNumbers, 'line numbers on');
+
+  await numbersOff.click();
+  await expect(numbersOff).toBeChecked();
+  await settled(page);
 
   const chosen = {
     fontSize: await style('fontSize'),
@@ -696,9 +1008,14 @@ test('the settings sheet changes type live, keeps the reading place, and remembe
     width: await columnWidth()
   }).toEqual(chosen);
   await laidOut(page);
-  expect(await noun.evaluate((token) => getComputedStyle(token).color)).toBe(
-    await colorOf(page, 'var(--color-foreground)')
+  expect(await cued.evaluate((token) => getComputedStyle(token).color)).toBe(
+    foreground
   );
+  expect(
+    await rows(page)
+      .first()
+      .evaluate((row) => getComputedStyle(row, '::before').content)
+  ).toBe('none');
 });
 
 const MIXED = Array.from(
@@ -750,7 +1067,8 @@ test('Reset appears once a setting changes, restores every default, and Undo bri
   await sheet.getByRole('radio', { name: 'Loose' }).click();
   await sheet.getByRole('radio', { name: 'Narrow' }).click();
   await sheet.getByRole('radio', { name: 'Literata' }).click();
-  await sheet.getByRole('radio', { name: 'Off' }).click();
+  await toggleIn(sheet, 'Word colors', 'Off').click();
+  await toggleIn(sheet, 'Line numbers', 'Off').click();
   expect(await visibleLines(sheet)).toEqual([
     'Text settings',
     'Reset',
@@ -763,14 +1081,16 @@ test('Reset appears once a setting changes, restores every default, and Undo bri
     'data-spacing': 'loose',
     'data-width': 'narrow',
     'data-font': 'serif',
-    'data-colors': 'off'
+    'data-colors': 'off',
+    'data-numbers': 'off'
   };
   const defaults = {
     'data-size': 'lg',
     'data-spacing': 'normal',
     'data-width': 'medium',
     'data-font': 'mono',
-    'data-colors': 'on'
+    'data-colors': 'on',
+    'data-numbers': 'on'
   };
   const shown = () =>
     reader.evaluate((element) =>
@@ -780,7 +1100,8 @@ test('Reset appears once a setting changes, restores every default, and Undo bri
           'data-spacing',
           'data-width',
           'data-font',
-          'data-colors'
+          'data-colors',
+          'data-numbers'
         ].map((name) => [name, element.getAttribute(name)])
       )
     );
@@ -843,13 +1164,13 @@ for (const scheme of ['light', 'dark'] as const) {
 
       const sheet = await openSettings(page);
       await shot(page, `reader-settings-${scheme}`);
-      await sheet.getByRole('radio', { name: 'Off' }).click();
+      await toggleIn(sheet, 'Word colors', 'Off').click();
       await sheet.getByRole('button', { name: 'Close' }).click();
       await expect(sheet).toBeHidden();
       await shot(page, `reader-colors-off-${scheme}`);
 
       await openSettings(page);
-      await sheet.getByRole('radio', { name: 'On', exact: true }).click();
+      await toggleIn(sheet, 'Word colors', 'On').click();
       await sheet.getByRole('button', { name: 'Larger text' }).click();
       await sheet.getByRole('button', { name: 'Larger text' }).click();
       await sheet.getByRole('button', { name: 'Close' }).click();
@@ -872,22 +1193,43 @@ for (const scheme of ['light', 'dark'] as const) {
       await shot(page, `reader-settings-landscape-bottom-${scheme}`);
     });
 
-    test(`word colors reach AA on the background in ${scheme}`, async ({
+    test(`cue, prose, and line-number colors reach AA on the background in ${scheme}`, async ({
       page
     }) => {
-      await openText(page, 'chapter.txt', CHAPTER);
+      await openText(page, 'cues.txt', ALL_CUES);
       await laidOut(page);
-      const colors = await article(page)
-        .locator('[data-role]')
+      const cueColors = await article(page)
+        .locator('[data-cue]')
         .evaluateAll((tokens) => [
           ...new Map(
             tokens.map((token) => [
-              token.getAttribute('data-role'),
+              token.getAttribute('data-cue')!,
               getComputedStyle(token).color
             ])
           )
         ]);
-      expect(colors.length).toBeGreaterThanOrEqual(8);
+      expect(cueColors.map(([cue]) => cue).sort()).toEqual([
+        'acronym',
+        'aside',
+        'connector',
+        'name',
+        'negation',
+        'number',
+        'punctuation',
+        'quote'
+      ]);
+      const prose = await article(page)
+        .locator('[data-depth] > span:not([data-cue])')
+        .first()
+        .evaluate((token) => getComputedStyle(token).color);
+      const lineNumber = await rows(page)
+        .first()
+        .evaluate((row) => getComputedStyle(row, '::before').color);
+      const colors: readonly (readonly [string, string])[] = [
+        ...cueColors,
+        ['prose', prose],
+        ['line-number', lineNumber]
+      ];
       const background = await page.evaluate(
         () => getComputedStyle(document.body).backgroundColor
       );
@@ -895,8 +1237,8 @@ for (const scheme of ['light', 'dark'] as const) {
         page,
         colors.map(([, color]) => [[background, color], [background]] as const)
       );
-      colors.forEach(([role], at) =>
-        expect(ratios[at], `${role} contrast`).toBeGreaterThanOrEqual(4.5)
+      colors.forEach(([name], at) =>
+        expect(ratios[at], `${name} contrast`).toBeGreaterThanOrEqual(4.5)
       );
     });
 
@@ -921,7 +1263,7 @@ for (const scheme of ['light', 'dark'] as const) {
             return { surface, on: fill('on'), off: fill('off'), text };
           })
         );
-      expect(groups).toHaveLength(4);
+      expect(groups).toHaveLength(5);
       const ratios = await contrastOver(
         page,
         groups.flatMap(({ surface, on, off, text }) => [

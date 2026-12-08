@@ -15,6 +15,19 @@ export const roles = [
 
 export type Role = (typeof roles)[number];
 
+export const cues = [
+  'connector',
+  'negation',
+  'name',
+  'acronym',
+  'number',
+  'quote',
+  'aside',
+  'punctuation'
+] as const;
+
+export type Cue = (typeof cues)[number];
+
 export type Depth = 0 | 1 | 2 | 3;
 
 export const maxDepth: Depth = 3;
@@ -22,6 +35,7 @@ export const maxDepth: Depth = 3;
 export type Token = {
   readonly text: string;
   readonly role: Role;
+  readonly cue?: Cue;
   readonly spaceAfter: boolean;
 };
 

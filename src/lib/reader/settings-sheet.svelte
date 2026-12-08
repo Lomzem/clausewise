@@ -36,7 +36,7 @@
     if (beforeReset !== undefined) onchange(beforeReset);
     beforeReset = undefined;
   };
-  const colorChoices = ['on', 'off'] as const;
+  const toggleChoices = ['on', 'off'] as const;
 </script>
 
 <Sheet.Root onOpenChange={() => (beforeReset = undefined)}>
@@ -164,8 +164,27 @@
             bind:value={
               () => (settings.colors ? 'on' : 'off'),
               (value) => {
-                const colors = member(colorChoices, value);
+                const colors = member(toggleChoices, value);
                 if (colors) set({ colors: colors === 'on' });
+              }
+            }
+          >
+            <ToggleGroup.Item value="on">On</ToggleGroup.Item>
+            <ToggleGroup.Item value="off">Off</ToggleGroup.Item>
+          </ToggleGroup.Root>
+        </div>
+        <div class="flex items-center justify-between gap-4">
+          <span id="{id}-numbers">Line numbers</span>
+          <ToggleGroup.Root
+            type="single"
+            variant="outline"
+            size="lg"
+            aria-labelledby="{id}-numbers"
+            bind:value={
+              () => (settings.numbers ? 'on' : 'off'),
+              (value) => {
+                const numbers = member(toggleChoices, value);
+                if (numbers) set({ numbers: numbers === 'on' });
               }
             }
           >
