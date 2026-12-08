@@ -12,12 +12,12 @@ const drain = (lengths: readonly number[], viewport: Viewport) => {
   }
 };
 
-test('lays out from the top of the viewport down, then up, then below, then above', () => {
+test('lays out from the top of the viewport down, then up, then above, then below', () => {
   const lengths = Array.from({ length: 10 }, () => 100);
   const batches = drain(lengths, { start: 3, top: 4, end: 6 });
   expect(batches).toEqual([
     { indices: [4, 5, 3], near: true },
-    { indices: [6, 7, 8, 9, 2, 1, 0], near: false }
+    { indices: [0, 1, 2, 6, 7, 8, 9], near: false }
   ]);
 });
 

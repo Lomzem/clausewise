@@ -23,7 +23,13 @@ afterEach(() => {
 
 test('keeps valid fields and replaces each invalid one with its default', () => {
   expect(
-    parseSettings({ size: 'xl', spacing: 'huge', font: 'serif', colors: 'no' })
+    parseSettings({
+      size: 'xl',
+      spacing: 'huge',
+      font: 'serif',
+      colors: 'no',
+      numbers: 1
+    })
   ).toEqual({ ...defaultSettings, size: 'xl', font: 'serif' });
   expect(parseSettings('nonsense')).toEqual(defaultSettings);
 });
@@ -34,7 +40,12 @@ test('saved settings load back', () => {
     getItem: (key) => stored.get(key) ?? null,
     setItem: (key, value) => void stored.set(key, value)
   }));
-  const chosen = { ...defaultSettings, width: 'wide', colors: false } as const;
+  const chosen = {
+    ...defaultSettings,
+    width: 'wide',
+    colors: false,
+    numbers: false
+  } as const;
   saveSettings(chosen);
   expect(loadSettings()).toEqual(chosen);
 });
@@ -82,7 +93,7 @@ test.each([
     storageWith({
       'clausewise:reader-settings': JSON.stringify({ ...kept, font: before })
     });
-    expect(loadSettings()).toEqual({ ...kept, font: after });
+    expect(loadSettings()).toEqual({ ...kept, font: after, numbers: true });
   }
 );
 

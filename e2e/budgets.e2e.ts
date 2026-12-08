@@ -42,7 +42,8 @@ const CHANGED_SETTINGS = {
   spacing: 'loose',
   width: 'narrow',
   font: 'serif',
-  colors: false
+  colors: false,
+  numbers: false
 };
 
 test.use({ serviceWorkers: 'block' });
@@ -241,7 +242,8 @@ const routes: { readonly [T in Task]: Route } = {
         'data-spacing': 'normal',
         'data-width': 'medium',
         'data-font': 'mono',
-        'data-colors': 'on'
+        'data-colors': 'on',
+        'data-numbers': 'on'
       }))
         await expect(reader).toHaveAttribute(name, value);
     }

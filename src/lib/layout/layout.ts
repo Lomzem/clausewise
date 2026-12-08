@@ -1,9 +1,11 @@
 import { analyzeSentence } from './clauses.ts';
+import { assignCues, markAsides } from './cues.ts';
 import { splitSentences } from './sentences.ts';
 import { tagSentences, type TaggedToken } from './tag.ts';
 import { normalizeWhitespace, tokenize } from './tokenize.ts';
 import {
   lineWidth,
+  type Cue,
   type LayoutOptions,
   type Line,
   type Role,
@@ -11,17 +13,18 @@ import {
 } from './types.ts';
 import { wrapSpan } from './wrap.ts';
 
-const toToken = (token: TaggedToken, role: Role): Token => ({
-  text: token.text,
-  role,
-  spaceAfter: token.spaceAfter
-});
+const toToken = (token: TaggedToken, role: Role, cue: Cue | undefined): Token =>
+  cue === undefined
+    ? { text: token.text, role, spaceAfter: token.spaceAfter }
+    : { text: token.text, role, cue, spaceAfter: token.spaceAfter };
 
 const layoutSentence = (
   sentence: readonly TaggedToken[],
-  options: LayoutOptions
+  options: LayoutOptions,
+  asides: Uint8Array
 ): Line[] => {
   const { lines, roles } = analyzeSentence(sentence);
+  const cues = assignCues(sentence, roles, asides);
   return lines.flatMap(({ start: clauseStart, depth }, index) =>
     wrapSpan(
       sentence,
@@ -38,7 +41,9 @@ const layoutSentence = (
       continues: start !== clauseStart,
       tokens: sentence
         .slice(start, end)
-        .map((token, offset) => toToken(token, roles[start + offset]!))
+        .map((token, offset) =>
+          toToken(token, roles[start + offset]!, cues[start + offset])
+        )
     }))
   );
 };
@@ -52,9 +57,24 @@ export const layoutParagraphs = (
   );
   const tagged = tagSentences(paragraphs.flat());
   let next = 0;
-  return paragraphs.map((sentences) =>
-    sentences.flatMap(() => layoutSentence(tagged[next++]!, options))
-  );
+  return paragraphs.map((sentences) => {
+    const paragraphTagged = tagged.slice(next, next + sentences.length);
+    next += sentences.length;
+    const paragraphAsides = markAsides(
+      paragraphTagged.length === 1
+        ? paragraphTagged[0]!
+        : paragraphTagged.flat()
+    );
+    let offset = 0;
+    return paragraphTagged.flatMap((sentence) => {
+      const sentenceAsides = paragraphAsides.subarray(
+        offset,
+        offset + sentence.length
+      );
+      offset += sentence.length;
+      return layoutSentence(sentence, options, sentenceAsides);
+    });
+  });
 };
 
 export const layoutParagraph = (

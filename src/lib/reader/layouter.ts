@@ -43,19 +43,20 @@ export class Layouter {
   readonly #texts: readonly string[];
   readonly #lengths: readonly number[];
   readonly #viewport: () => Viewport;
-  readonly #show: (rows: Rows) => void;
+  readonly #show: (rows: Rows, version: number) => void;
   readonly #cache = new Map<string, Map<number, readonly Line[] | null>>();
   readonly #shown = new Set<number>();
   #worker: Worker | undefined;
   #options: LayoutOptions | undefined;
   #key = '';
+  #version = 0;
   #job: Job | undefined;
   #stopped = false;
 
   constructor(
     texts: readonly string[],
     viewport: () => Viewport,
-    show: (rows: Rows) => void
+    show: (rows: Rows, version: number) => void
   ) {
     this.#texts = texts;
     this.#lengths = texts.map((text) => text.length);
@@ -68,6 +69,7 @@ export class Layouter {
     if (key === this.#key) return;
     this.#options = options;
     this.#key = key;
+    this.#version += 1;
     this.#shown.clear();
     this.#pump();
   }
@@ -98,7 +100,10 @@ export class Layouter {
     );
     worker.addEventListener('error', () => {
       this.stop();
-      this.#show(new Map(this.#texts.map((_, index) => [index, null])));
+      this.#show(
+        new Map(this.#texts.map((_, index) => [index, null])),
+        this.#version
+      );
     });
     return worker;
   }
@@ -159,6 +164,6 @@ export class Layouter {
       this.#shown.add(index);
       rows.set(index, entries?.get(index) ?? null);
     }
-    this.#show(rows);
+    this.#show(rows, this.#version);
   }
 }

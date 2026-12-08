@@ -86,6 +86,19 @@ describe('layout engine, comprehensive lane', () => {
     60_000
   );
 
+  it('lays out deeply nested parentheses in linear time', () => {
+    const input = (scale: number) => {
+      const pairs = 2_500 * scale;
+      return `${'('.repeat(pairs)} x ${')'.repeat(pairs)}`;
+    };
+    const layout = (text: string) => layoutParagraph(text, { maxChars: 40 });
+    const sample = input(4);
+    const lines = layout(sample);
+    expect(rebuild(lines)).toBe(normalize(sample));
+    expect(overlongLineWithManyWords(lines, 40)).toBe(false);
+    expectLinear('deeply nested parentheses', input, layout);
+  }, 60_000);
+
   it('keeps every character of the public-domain chapter', () => {
     for (const paragraph of paragraphs) {
       const lines = layoutParagraph(paragraph, { maxChars: 40 });

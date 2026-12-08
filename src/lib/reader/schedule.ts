@@ -15,8 +15,8 @@ export const FAR_BUDGET = 12_000;
 function* priorityOrder(count: number, { start, top, end }: Viewport) {
   for (let index = top; index < end; index += 1) yield index;
   for (let index = top - 1; index >= start; index -= 1) yield index;
+  for (let index = 0; index < start; index += 1) yield index;
   for (let index = end; index < count; index += 1) yield index;
-  for (let index = start - 1; index >= 0; index -= 1) yield index;
 }
 
 export const nextBatch = (

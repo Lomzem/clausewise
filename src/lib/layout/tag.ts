@@ -12,6 +12,8 @@ export type TaggedToken = RawToken & {
   readonly lower: string;
   readonly role: Role;
   readonly gerund: boolean;
+  readonly proper: boolean;
+  readonly acronym: boolean;
 };
 
 const skip = (): void => undefined;
@@ -69,6 +71,9 @@ const { splitTerms } = (nlp.methods() as TokenizeMethods).one.tokenize;
 const model = nlp.model();
 const trailingDash = /[-–—]$/u;
 const negativeClitic = /^n['’]t$/iu;
+const leadingUpper = /^\p{Lu}/u;
+const twoUpperLetters = /\p{Lu}.*\p{Lu}/u;
+const acronymPattern = /^[A-Z]{2,}[0-9]*s?$/u;
 
 const wordTerms = (word: string, pre: string, post: string): InputTerm[] => {
   const parts = /[-–—]/u.test(word) ? splitTerms(word, model) : [word];
@@ -179,15 +184,38 @@ const tagSentence = (
   const tagged = sentence.map((token): TaggedToken => {
     const lower = token.text.toLowerCase();
     if (token.kind === 'punctuation')
-      return { ...token, lower, role: 'punctuation', gerund: false };
+      return {
+        ...token,
+        lower,
+        role: 'punctuation',
+        gerund: false,
+        proper: false,
+        acronym: false
+      };
     const tags = termTags[term] ?? new Set<string>();
     term += 1;
     if (token.kind === 'number')
-      return { ...token, lower, role: 'number', gerund: false };
+      return {
+        ...token,
+        lower,
+        role: 'number',
+        gerund: false,
+        proper: false,
+        acronym: false
+      };
     const role =
       lexicalRole(lower) ??
       (token.kind === 'url' ? 'noun' : roleFromTags(tags));
-    return { ...token, lower, role, gerund: tags.has('Gerund') };
+    return {
+      ...token,
+      lower,
+      role,
+      gerund: tags.has('Gerund'),
+      proper: tags.has('ProperNoun') && leadingUpper.test(token.text),
+      acronym:
+        (tags.has('Acronym') && twoUpperLetters.test(token.text)) ||
+        acronymPattern.test(token.text)
+    };
   });
   return tagged.map((token, index) =>
     possessiveHer(tagged, index) ? { ...token, role: 'determiner' } : token
