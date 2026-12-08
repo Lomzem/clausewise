@@ -134,6 +134,7 @@ test('pasted text becomes paragraphs split on blank lines', async ({
   await expect(article(page).locator('p')).toHaveCount(2);
   expect(await visibleLines(page)).toEqual([
     'Close',
+    '0%',
     'The cat sat on the mat while the dog slept.',
     'Then the rain came.'
   ]);
@@ -153,6 +154,7 @@ test('a .txt file opens as plain paragraphs', async ({ page }) => {
   );
   expect(await visibleLines(page)).toEqual([
     'Close',
+    '0%',
     'notes',
     'First line of the note.',
     'Second note.'
@@ -266,6 +268,7 @@ test('#text= imports the text on load and clears the hash', async ({
   expect(new URL(page.url()).hash).toBe('');
   expect(await visibleLines(page)).toEqual([
     'Close',
+    '0%',
     'Shared from a Shortcut, with 100% & more.',
     'A second paragraph.'
   ]);

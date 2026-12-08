@@ -203,6 +203,7 @@ test('text shows at once and each paragraph becomes indented, colored rows when 
   await expect(rows(page)).toHaveCount(0);
   expect(await visibleLines(page.locator('body'))).toEqual([
     'Close',
+    '0%',
     'rain',
     ...SHORT.split('\n\n')
   ]);
@@ -212,6 +213,7 @@ test('text shows at once and each paragraph becomes indented, colored rows when 
   const rowTexts = await rows(page).allInnerTexts();
   expect(await visibleLines(page.locator('body'))).toEqual([
     'Close',
+    '0%',
     'rain',
     ...rowTexts
   ]);
@@ -654,14 +656,18 @@ test('a layout Worker that crashes at a new width falls back to plain text', asy
 test('a text handed off into an open reader lays out and takes settings', async ({
   page
 }) => {
+  const progress = page.getByRole('progressbar', { name: 'Reading progress' });
   await openText(page, 'chapter.txt', CHAPTER);
   await laidOut(page);
   await scrollToMiddle(page);
+  await nextFrames(page);
+  await expect(progress).not.toHaveText('0%');
   await page.evaluate(
     (text) => (location.hash = `#text=${encodeURIComponent(text)}`),
     HANDOFF
   );
   await expect(paragraphs(page)).toHaveCount(2);
+  await expect(progress).toHaveText('0%');
   await laidOut(page);
   expect(await visibleLines(article(page))).toEqual(
     await rows(page).allInnerTexts()
@@ -1169,6 +1175,94 @@ test('the reader works and its settings apply when storage throws', async ({
       .first()
       .evaluate((element) => getComputedStyle(element).fontFamily)
   ).toContain('Literata');
+});
+
+test('the header shows reading progress as it scrolls, reflows, saves, and reopens', async ({
+  page
+}) => {
+  const progress = page.getByRole('progressbar', { name: 'Reading progress' });
+  const release = await holdLayout(page);
+  await openText(page, 'chapter.txt', CHAPTER);
+  await expect(progress).toHaveText('0%');
+  await expect(progress).toHaveAttribute('aria-valuenow', '0');
+  await expect(progress).toHaveAttribute('aria-valuetext', '0%');
+  await expect(rows(page)).toHaveCount(0);
+  release();
+
+  await laidOut(page);
+  await settled(page);
+  await expect(progress).toHaveText('0%');
+  await expect(progress).toHaveAttribute('aria-valuenow', '0');
+
+  await scrollToMiddle(page);
+  await nextFrames(page);
+  await expect(progress).not.toHaveText('0%');
+  const midText = (await progress.innerText()).trim();
+  const midMatch = /^(\d+)%$/.exec(midText);
+  expect(midMatch).not.toBeNull();
+  const midPercent = Number(midMatch![1]);
+  expect(midPercent).toBeGreaterThan(20);
+  expect(midPercent).toBeLessThan(85);
+  await expect(progress).toHaveAttribute('aria-valuenow', String(midPercent));
+  await expect(progress).toHaveAttribute('aria-valuetext', midText);
+
+  const sheet = await openSettings(page);
+  await sheet.getByRole('button', { name: 'Larger text' }).click();
+  await sheet.getByRole('button', { name: 'Close' }).click();
+  await expect(sheet).toBeHidden();
+  await settled(page);
+  const afterText = (await progress.innerText()).trim();
+  const afterMatch = /^(\d+)%$/.exec(afterText);
+  expect(afterMatch).not.toBeNull();
+  const afterPercent = Number(afterMatch![1]);
+  expect(Math.abs(afterPercent - midPercent)).toBeLessThanOrEqual(1);
+  await expect(progress).toHaveAttribute('aria-valuenow', String(afterPercent));
+  await expect(progress).toHaveAttribute('aria-valuetext', afterText);
+
+  await page.getByRole('button', { name: 'Close' }).click();
+  const saved = page
+    .getByRole('main')
+    .getByRole('listitem')
+    .getByRole('button', { name: 'chapter', exact: true });
+  await expect(saved).toContainText(afterText);
+  await expect(saved).toHaveAccessibleDescription(afterText);
+
+  const holdReopen = await holdLayout(page);
+  await saved.click();
+  await expect(progress).toHaveText(afterText);
+  await expect(progress).toHaveAttribute('aria-valuenow', String(afterPercent));
+  await expect(rows(page)).toHaveCount(0);
+  holdReopen();
+  await laidOut(page);
+  await settled(page);
+  await expect(progress).toHaveText(afterText);
+
+  await page.evaluate(() =>
+    window.scrollTo(0, document.documentElement.scrollHeight)
+  );
+  await nextFrames(page);
+  await expect(progress).toHaveText('100%');
+  await expect(progress).toHaveAttribute('aria-valuenow', '100');
+  await expect(progress).toHaveAttribute('aria-valuetext', '100%');
+
+  await page.getByRole('button', { name: 'Close' }).click();
+  await expect(saved).toContainText('100%');
+  await expect(saved).toHaveAccessibleDescription('100%');
+
+  const holdBottomReopen = await holdLayout(page);
+  await saved.click();
+  await expect(progress).toHaveText('100%');
+  await expect(progress).toHaveAttribute('aria-valuenow', '100');
+  await expect(rows(page)).toHaveCount(0);
+  holdBottomReopen();
+  await laidOut(page);
+  await settled(page);
+  await expect(progress).toHaveText('100%');
+
+  await page.evaluate(() => scrollTo(0, 0));
+  await nextFrames(page);
+  await expect(progress).toHaveText('0%');
+  await expect(progress).toHaveAttribute('aria-valuenow', '0');
 });
 
 for (const scheme of ['light', 'dark'] as const) {

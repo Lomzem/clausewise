@@ -11,16 +11,20 @@ export const parseAnchor = (raw: unknown): Anchor | undefined => {
   return isCount(index) && isCount(offset) ? { index, offset } : undefined;
 };
 
-const same = (first: Anchor, second: Anchor | undefined) =>
-  first.index === second?.index && first.offset === second.offset;
+type Recorded = { readonly anchor: Anchor; readonly read: number };
+
+const same = (first: Recorded, second: Recorded | undefined) =>
+  first.anchor.index === second?.anchor.index &&
+  first.anchor.offset === second.anchor.offset &&
+  first.read === second.read;
 
 export const anchorSaver = (
-  save: (anchor: Anchor) => Promise<boolean>,
+  save: (anchor: Anchor, read: number) => Promise<boolean>,
   wait: number
 ) => {
-  let committed: Anchor | undefined;
-  let saving: Anchor | undefined;
-  let pending: Anchor | undefined;
+  let committed: Recorded | undefined;
+  let saving: Recorded | undefined;
+  let pending: Recorded | undefined;
   let timer: ReturnType<typeof setTimeout> | undefined;
 
   const flush = () => {
@@ -30,19 +34,24 @@ export const anchorSaver = (
     pending = undefined;
     if (next === undefined || same(next, saving ?? committed)) return;
     saving = next;
-    void save(next).then((ok) => {
+    void save(next.anchor, next.read).then((ok) => {
       if (saving === next) saving = undefined;
       committed = ok ? next : undefined;
     });
   };
 
-  const note = ({ index, offset }: Anchor) => {
-    pending = { index, offset };
+  const note = ({ index, offset }: Anchor, read: number) => {
+    pending = { anchor: { index, offset }, read };
     timer ??= setTimeout(flush, wait);
   };
 
   return { note, flush };
 };
+
+export const readPercent = (read: number): number =>
+  Number.isFinite(read)
+    ? Math.min(100, Math.max(0, Math.floor(read * 100 + 1e-9)))
+    : 0;
 
 export const shareOf = ({ sections }: Doc) => {
   const before = [0];
