@@ -6,7 +6,7 @@
   import { Skeleton } from '#lib/components/ui/skeleton/index.js';
   import type { Doc } from '#lib/document.js';
   import type { Line } from '#lib/layout/lines.js';
-  import { anchorSaver, type Anchor } from './anchor';
+  import { anchorSaver, readPercent, shareOf, type Anchor } from './anchor';
   import { Layouter } from './layouter';
   import { fitOptions, SAMPLE } from './measure';
   import type { Viewport } from './schedule';
@@ -18,6 +18,7 @@
     title,
     doc,
     start,
+    startRead,
     onclose,
     onplace,
     onremove
@@ -25,8 +26,9 @@
     title: string;
     doc: Doc | undefined;
     start?: Anchor | undefined;
+    startRead?: number | undefined;
     onclose: () => void;
-    onplace?: ((anchor: Anchor) => Promise<boolean>) | undefined;
+    onplace?: ((anchor: Anchor, read: number) => Promise<boolean>) | undefined;
     onremove?: ((byKeyboard: boolean) => void) | undefined;
   } = $props();
 
@@ -47,6 +49,30 @@
       return start;
     });
   });
+
+  const share = $derived(doc === undefined ? undefined : shareOf(doc));
+  let position = $state.raw<{ readonly doc: Doc; readonly percent: number }>();
+  const progress = $derived(
+    doc === undefined || share === undefined
+      ? undefined
+      : position?.doc === doc
+        ? position.percent
+        : readPercent(start === undefined ? 0 : (startRead ?? share(start)))
+  );
+
+  const atEnd = () =>
+    scrollY > 0 &&
+    scrollY + innerHeight >= document.documentElement.scrollHeight - 1;
+
+  const readOf = (anchor: Anchor) =>
+    share === undefined ? 0 : atEnd() ? 1 : share(anchor);
+
+  const showProgress = (read: number) => {
+    if (doc === undefined) return;
+    const next = readPercent(read);
+    if (position?.doc !== doc || position.percent !== next)
+      position = { doc, percent: next };
+  };
 
   const estimatedLines = $derived(
     Math.ceil(
@@ -222,10 +248,11 @@
     flushSync();
     if (before !== undefined) restore(before);
     place = capture();
+    if (place !== undefined) showProgress(readOf(place));
   };
 
   const saver = anchorSaver(
-    (anchor) => onplace?.(anchor) ?? Promise.resolve(false),
+    (anchor, read) => onplace?.(anchor, read) ?? Promise.resolve(false),
     500
   );
 
@@ -238,7 +265,11 @@
       remembering = 0;
       if (place === undefined || place.measure === measureNow())
         place = capture();
-      if (place !== undefined) saver.note(place);
+      if (place !== undefined) {
+        const read = readOf(place);
+        showProgress(read);
+        saver.note(place, read);
+      }
     });
   };
 
@@ -246,7 +277,11 @@
     noteMovement();
     if (opening !== undefined) return;
     const current = placeBeforeReflow();
-    if (current !== undefined) saver.note(current);
+    if (current !== undefined) {
+      const read = readOf(current);
+      showProgress(read);
+      saver.note(current, read);
+    }
     saver.flush();
   };
 
@@ -294,7 +329,12 @@
         : resume;
     place = undefined;
     holdOpening(opening);
+    const openedRead =
+      opening === 'top'
+        ? 0
+        : (untrack(() => startRead) ?? share?.(opening) ?? 0);
     untrack(() => {
+      showProgress(openedRead);
       rows.clear();
       lineStarts.clear();
     });
@@ -390,9 +430,9 @@
 >
   <header
     bind:this={header}
-    class="sticky top-0 z-10 flex items-center justify-between bg-background px-2 py-1"
+    class="sticky top-0 z-10 flex items-center justify-between gap-2 bg-background px-2 py-1"
   >
-    <div class="flex items-center gap-2">
+    <div class="flex flex-1 items-center gap-2">
       <Button variant="ghost" size="lg" onclick={() => leave(onclose)}
         >Close</Button
       >
@@ -407,7 +447,21 @@
         </Button>
       {/if}
     </div>
-    <SettingsSheet {settings} onchange={changeSettings} />
+    {#if progress !== undefined}
+      <span
+        role="progressbar"
+        aria-label="Reading progress"
+        aria-valuenow={progress}
+        aria-valuemin={0}
+        aria-valuemax={100}
+        aria-valuetext="{progress}%"
+        class="shrink-0 text-sm text-muted-foreground tabular-nums select-none"
+        >{progress}%</span
+      >
+    {/if}
+    <div class="flex flex-1 items-center justify-end">
+      <SettingsSheet {settings} onchange={changeSettings} />
+    </div>
   </header>
   <main bind:this={column} data-column>
     <div bind:this={contentBox} data-probe aria-hidden="true">

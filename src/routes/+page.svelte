@@ -28,7 +28,7 @@
     Removed,
     Saved
   } from '#lib/library/library.js';
-  import { parseAnchor, shareOf, type Anchor } from '#lib/reader/anchor.js';
+  import { parseAnchor, readPercent, type Anchor } from '#lib/reader/anchor.js';
   import { warmLayout } from '#lib/reader/layouter.js';
   import Reader from '#lib/reader/reader.svelte';
 
@@ -104,9 +104,21 @@
     if (listed.length === 0) editing = false;
   };
 
-  const checkpoint = ({ entry: { key, id } }: Saved, place: Anchor) => {
+  const checkpoint = (
+    { entry: { key, id } }: Saved,
+    place: Anchor,
+    read?: number
+  ) => {
     try {
-      sessionStorage.setItem(READING, JSON.stringify({ key, id, ...place }));
+      sessionStorage.setItem(
+        READING,
+        JSON.stringify({
+          key,
+          id,
+          ...place,
+          ...(read === undefined ? {} : { read })
+        })
+      );
     } catch {
       return;
     }
@@ -124,12 +136,19 @@
     try {
       const stored: unknown = JSON.parse(sessionStorage.getItem(READING) ?? '');
       if (typeof stored !== 'object' || stored === null) return undefined;
-      const { key, id } = stored as Record<string, unknown>;
+      const { key, id, read } = stored as Record<string, unknown>;
       const place = parseAnchor(stored);
+      const validRead =
+        typeof read === 'number' &&
+        Number.isFinite(read) &&
+        read >= 0 &&
+        read <= 1
+          ? read
+          : undefined;
       return typeof key === 'string' &&
         typeof id === 'string' &&
         place !== undefined
-        ? { key: key as DocKey, id, place }
+        ? { key: key as DocKey, id, place, read: validRead }
         : undefined;
     } catch {
       return undefined;
@@ -175,7 +194,12 @@
   const read = (doc: Doc, saved: Saved | undefined) => {
     view = { kind: 'reading', doc, saved };
     if (saved === undefined) forgetCheckpoint();
-    else checkpoint(saved, saved.place ?? { index: 0, offset: 0 });
+    else
+      checkpoint(
+        saved,
+        saved.place ?? { index: 0, offset: 0 },
+        saved.entry.read
+      );
   };
 
   const importOutcome = async (source: Source) => {
@@ -291,7 +315,11 @@
     );
     if (current !== attempt) return;
     if (existing.ok && existing.value?.entry.id === last.id)
-      return read(existing.value.doc, { ...existing.value, place: last.place });
+      return read(existing.value.doc, {
+        ...existing.value,
+        entry: { ...existing.value.entry, read: last.read },
+        place: last.place
+      });
     if (existing.ok) forgetCheckpoint();
     view = { kind: 'form' };
   };
@@ -304,22 +332,20 @@
     void refreshList();
   };
 
-  const percent = (read: number) => `${String(Math.floor(read * 100))}%`;
+  const percent = (read: number) => `${String(readPercent(read))}%`;
 
   const savePlace = (saved: Saved) => {
     const {
-      entry: { key, id },
-      doc
+      entry: { key, id }
     } = saved;
-    const share = shareOf(doc);
     const reader = attempt;
-    let latest: Anchor | undefined;
+    let latest: { readonly place: Anchor; readonly read: number } | undefined;
     let warned = false;
-    const save = async (place: Anchor): Promise<boolean> => {
-      latest = place;
-      if (reader === attempt) checkpoint(saved, place);
+    const save = async (place: Anchor, read: number): Promise<boolean> => {
+      latest = { place, read };
+      if (reader === attempt) checkpoint(saved, place, read);
       const written = await fromLibrary((library) =>
-        library.savePlace(key, id, place, share(place))
+        library.savePlace(key, id, place, read)
       );
       if (written.ok) {
         if (warned) toast.dismiss(UNSAVED);
@@ -330,7 +356,8 @@
         warned = true;
         unsaved(() => {
           warned = false;
-          if (reader === attempt && latest !== undefined) void save(latest);
+          if (reader === attempt && latest !== undefined)
+            void save(latest.place, latest.read);
         });
       }
       return false;
@@ -705,6 +732,7 @@
       title={view.kind === 'importing' ? view.title : view.doc.title}
       doc={view.kind === 'reading' ? view.doc : undefined}
       start={opened?.place}
+      startRead={opened?.entry.read}
       onclose={close}
       {onplace}
       onremove={opened &&
