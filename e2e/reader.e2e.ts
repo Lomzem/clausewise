@@ -956,12 +956,61 @@ test('the settings sheet changes type live, keeps the reading place, and remembe
   await colorsOff.click();
   await expect(colorsOff).toBeChecked();
 
+  const widthWithNumbers = await columnWidth();
+  const numbersOff = toggleIn(sheet, 'Line numbers', 'Off');
+  await numbersOff.click();
+  expect(await columnWidth()).toBeGreaterThan(widthWithNumbers);
+  expect(
+    await rows(page)
+      .first()
+      .evaluate((row) => getComputedStyle(row, '::before').content)
+  ).toBe('none');
+  await numbersOff.click();
+  await expect(numbersOff).toBeChecked();
+
+  const chosen = {
+    fontSize: await style('fontSize'),
+    lineHeight: await style('lineHeight'),
+    fontFamily: await style('fontFamily'),
+    width: await columnWidth()
+  };
+  await openText(page, 'chapter.txt', CHAPTER);
+  expect({
+    fontSize: await style('fontSize'),
+    lineHeight: await style('lineHeight'),
+    fontFamily: await style('fontFamily'),
+    width: await columnWidth()
+  }).toEqual(chosen);
+  await laidOut(page);
+  expect(await cued.evaluate((token) => getComputedStyle(token).color)).toBe(
+    foreground
+  );
+  expect(
+    await rows(page)
+      .first()
+      .evaluate((row) => getComputedStyle(row, '::before').content)
+  ).toBe('none');
+});
+
+test('toggling line numbers reflows the column and keeps the reading place', async ({
+  page
+}) => {
+  await openText(page, 'chapter.txt', CHAPTER);
+  await laidOut(page);
   await settled(page);
+  await scrollIntoLongParagraph(page);
+
+  const sheet = await openSettings(page);
+  const paragraph = paragraphs(page).first();
+  const columnWidth = () =>
+    paragraph.evaluate((element) => element.getBoundingClientRect().width);
+
   const placeBeforeNumbers = await firstVisibleCharacter(page);
   const widthWithNumbers = await columnWidth();
   const longestWithNumbers = await longestRow(page);
   const numbersOff = toggleIn(sheet, 'Line numbers', 'Off');
   const numbersOn = toggleIn(sheet, 'Line numbers', 'On');
+
   await numbersOff.click();
   expect(await columnWidth()).toBeGreaterThan(widthWithNumbers);
   expect(
@@ -989,33 +1038,6 @@ test('the settings sheet changes type live, keeps the reading place, and remembe
     .toBeLessThanOrEqual(longestWithNumbers);
   await settled(page);
   await expectSamePlace(page, placeBeforeNumbers, 'line numbers on');
-
-  await numbersOff.click();
-  await expect(numbersOff).toBeChecked();
-  await settled(page);
-
-  const chosen = {
-    fontSize: await style('fontSize'),
-    lineHeight: await style('lineHeight'),
-    fontFamily: await style('fontFamily'),
-    width: await columnWidth()
-  };
-  await openText(page, 'chapter.txt', CHAPTER);
-  expect({
-    fontSize: await style('fontSize'),
-    lineHeight: await style('lineHeight'),
-    fontFamily: await style('fontFamily'),
-    width: await columnWidth()
-  }).toEqual(chosen);
-  await laidOut(page);
-  expect(await cued.evaluate((token) => getComputedStyle(token).color)).toBe(
-    foreground
-  );
-  expect(
-    await rows(page)
-      .first()
-      .evaluate((row) => getComputedStyle(row, '::before').content)
-  ).toBe('none');
 });
 
 const MIXED = Array.from(

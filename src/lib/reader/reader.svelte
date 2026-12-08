@@ -32,6 +32,7 @@
 
   let settings = $state(loadSettings());
   const rows = new SvelteMap<number, readonly Line[]>();
+  const lineStarts = new SvelteMap<number, number>();
   const paragraphs: HTMLElement[] = [];
   let header = $state<HTMLElement | null>(null);
   let column = $state<HTMLElement | null>(null);
@@ -45,25 +46,6 @@
       next += section.paragraphs.length;
       return start;
     });
-  });
-
-  const paragraphCount = $derived(
-    (doc?.sections ?? []).reduce(
-      (total, section) => total + section.paragraphs.length,
-      0
-    )
-  );
-
-  const lineStarts = $derived.by(() => {
-    const starts: (number | undefined)[] = [];
-    let next: number | undefined = 1;
-    for (let index = 0; index < paragraphCount; index += 1) {
-      starts.push(next);
-      const lines = rows.get(index);
-      if (lines === undefined) next = undefined;
-      else if (next !== undefined) next += lines.length;
-    }
-    return starts;
   });
 
   const estimatedLines = $derived(
@@ -312,14 +294,50 @@
         : resume;
     place = undefined;
     holdOpening(opening);
-    untrack(() => rows.clear());
+    untrack(() => {
+      rows.clear();
+      lineStarts.clear();
+    });
     indexes.length = 0;
-    const layouter = new Layouter(texts, viewport, (laidOut) =>
+    let layoutVersion = 0;
+    const versions: number[] = [];
+    let numberedTo = 0;
+    let nextLine = 1;
+    const layouter = new Layouter(texts, viewport, (laidOut, version) =>
       keepPlace(() => {
+        if (version !== layoutVersion) {
+          layoutVersion = version;
+          numberedTo = 0;
+          nextLine = 1;
+        }
         for (const [index, lines] of laidOut) {
           indexes[index] = undefined;
-          if (lines === null) rows.delete(index);
-          else rows.set(index, lines);
+          if (lines === null) {
+            rows.delete(index);
+            versions[index] = 0;
+            if (index < numberedTo) {
+              numberedTo = index;
+              nextLine =
+                index === 0
+                  ? 1
+                  : (lineStarts.get(index - 1) ?? 1) +
+                    (rows.get(index - 1)?.length ?? 0);
+            }
+            for (const at of [...lineStarts.keys()])
+              if (at >= index) lineStarts.delete(at);
+          } else {
+            rows.set(index, lines);
+            versions[index] = version;
+            if (index >= numberedTo) lineStarts.delete(index);
+          }
+        }
+        while (
+          numberedTo < texts.length &&
+          versions[numberedTo] === layoutVersion
+        ) {
+          lineStarts.set(numberedTo, nextLine);
+          nextLine += rows.get(numberedTo)!.length;
+          numberedTo += 1;
         }
       })
     );
@@ -420,7 +438,9 @@
             {#each section.paragraphs as text, within (within)}
               {@const index = offsets[at]! + within}
               {@const lines = rows.get(index)}
-              {@const lineStart = lineStarts[index]}
+              {@const lineStart = settings.numbers
+                ? lineStarts.get(index)
+                : undefined}
               <p
                 bind:this={paragraphs[index]}
                 data-rows={lines === undefined ? undefined : ''}
