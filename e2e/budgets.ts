@@ -15,7 +15,7 @@ export const budgets = {
     scroll: 0
   },
   'clear a typed link': { taps: 1, screens: 0, scroll: 0 },
-  'remove every saved document': { taps: 3, screens: 2, scroll: 0 },
+  'remove every saved document': { taps: 4, screens: 3, scroll: 0 },
   'reset text settings': { taps: 3, screens: 2, scroll: 0 },
   'resume reading after a quick reload': { taps: 0, screens: 0, scroll: 0 },
   'open a saved document': { taps: 1, screens: 1, scroll: 0 },

@@ -164,3 +164,36 @@ test('readPercent floors, clamps to 0..100, and treats non-finite values as 0', 
   expect(readPercent(Number.POSITIVE_INFINITY)).toBe(0);
   expect(readPercent(Number.NEGATIVE_INFINITY)).toBe(0);
 });
+
+test('flush returns a promise that settles only after an in-flight or newly started save finishes', async () => {
+  let resolveSave: ((ok: boolean) => void) | undefined;
+  const saver = anchorSaver(
+    () =>
+      new Promise<boolean>((resolve) => {
+        resolveSave = resolve;
+      }),
+    500
+  );
+
+  expect(saver.flush()).toBeUndefined();
+
+  saver.note({ index: 2, offset: 5 }, 0.3);
+  const first = saver.flush();
+  expect(first).toBeInstanceOf(Promise);
+
+  // Calling flush again while the same save is still in flight returns the in-flight promise
+  const second = saver.flush();
+  expect(second).toBeInstanceOf(Promise);
+
+  let settled = false;
+  void second!.then(() => {
+    settled = true;
+  });
+  await Promise.resolve();
+  expect(settled).toBe(false);
+
+  resolveSave!(true);
+  await second;
+  expect(settled).toBe(true);
+  expect(saver.flush()).toBeUndefined();
+});

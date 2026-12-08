@@ -784,6 +784,9 @@ test('a stale row for a document another tab removed does not open the copy its 
   page,
   context
 }) => {
+  await page.addInitScript(() => {
+    Reflect.deleteProperty(window, 'BroadcastChannel');
+  });
   await routeRedirects(page, {
     [PHRASE_URL]: [ARTICLE_URL, ARTICLE],
     [TERM_URL]: [PHRASE_URL, PHRASE]
@@ -1059,6 +1062,10 @@ test('a batch remove that fails after its first document keeps every document', 
   await page.getByRole('button', { name: 'Select all' }).click();
   await page.evaluate(() => Object.assign(window, { failRemove: 0 }));
   await page.getByRole('button', { name: 'Remove 3' }).click();
+  await page
+    .getByRole('dialog', { name: 'Remove all 3?' })
+    .getByRole('button', { name: 'Remove all', exact: true })
+    .click();
   await expect(page.getByText("This couldn't be removed.")).toBeVisible();
   await page.reload();
   await expect(library(page)).toHaveCount(3);
@@ -1093,6 +1100,9 @@ test('a document replaced in another tab is not chosen in Edit', async ({
 test('a batch remove that meets a document replaced in another tab keeps the replacement listed', async ({
   page
 }) => {
+  await page.addInitScript(() => {
+    Reflect.deleteProperty(window, 'BroadcastChannel');
+  });
   await saveNotes(page);
   await page.getByRole('button', { name: 'Edit' }).click();
   await page.getByRole('checkbox', { name: 'rain' }).click();
@@ -1143,8 +1153,14 @@ test('a new document that cannot be saved stays open to read, and Retry saves it
   await nextFrames(page);
   const place = await firstVisibleCharacter(page);
   await savesWork(page);
+  await expect(
+    page.getByRole('button', { name: 'Save', exact: true })
+  ).toBeVisible();
   await page.getByRole('button', { name: 'Retry' }).click();
   await expect(saveFailed(page)).toHaveCount(0);
+  await expect(
+    page.getByRole('button', { name: 'Save', exact: true })
+  ).toHaveCount(0);
   await expect(page.getByRole('button', { name: 'Remove' })).toBeVisible();
   await nextFrames(page);
   await expectSamePlace(page, place, 'after Retry');
@@ -1179,4 +1195,397 @@ test('a reading place that cannot be saved keeps the reader going, Retry saves i
   await expect(saveFailed(page)).toBeVisible();
   await close(page);
   await expect(saveFailed(page)).toHaveCount(0, { timeout: 2_000 });
+});
+
+test('typed text and link drafts survive a reload and clear only on Clear or after save succeeds', async ({
+  page
+}) => {
+  await failSaves(page);
+  await page.goto('./');
+  await page.getByRole('button', { name: 'Paste' }).click();
+  const textBox = page.getByRole('textbox', { name: 'Text' });
+  await textBox.fill('Unfinished draft paragraph.');
+  await page.reload();
+  await expect(textBox).toHaveValue('Unfinished draft paragraph.');
+
+  await page.getByRole('button', { name: 'Open link' }).click();
+  const linkBox = page.getByRole('textbox', { name: 'Link' });
+  await linkBox.fill(ARTICLE_URL);
+  await page.reload();
+  await expect(linkBox).toHaveValue(ARTICLE_URL);
+
+  await page.getByRole('button', { name: 'Clear' }).click();
+  await expect(linkBox).toHaveValue('');
+  await page.reload();
+  await expect(textBox).toHaveValue('Unfinished draft paragraph.');
+
+  await savesFail(page);
+  await page.getByRole('button', { name: 'Read text' }).click();
+  await expect(saveFailed(page)).toBeVisible();
+  await close(page);
+  await expect(textBox).toHaveValue('Unfinished draft paragraph.');
+
+  await page.reload();
+  await expect(textBox).toHaveValue('Unfinished draft paragraph.');
+
+  await savesWork(page);
+  await page.getByRole('button', { name: 'Read text' }).click();
+  await expect(page.getByRole('button', { name: 'Remove' })).toBeVisible();
+  await close(page);
+  await page.getByRole('button', { name: 'Paste' }).click();
+  await expect(textBox).toHaveValue('');
+});
+
+test('when key hashing fails after import, the draft stays, Save stays visible after the toast closes, and Save persists the document and checkpoint', async ({
+  page
+}) => {
+  await page.addInitScript(() => {
+    const digest = crypto.subtle.digest.bind(crypto.subtle);
+    crypto.subtle.digest = function (algorithm, data) {
+      if ('failDigest' in window)
+        return Promise.reject(
+          new DOMException('Hash failed.', 'OperationError')
+        );
+      return digest(algorithm, data);
+    };
+  });
+  await page.goto('./');
+  await page.getByRole('button', { name: 'Paste' }).click();
+  const textBox = page.getByRole('textbox', { name: 'Text' });
+  await textBox.fill(NOTES.rain);
+  await page.evaluate(() => Object.assign(window, { failDigest: true }));
+  await page.getByRole('button', { name: 'Read text' }).click();
+
+  await expect(paragraphs(page)).toHaveText([NOTES.rain]);
+  await expect(saveFailed(page)).toBeVisible();
+  await expect(page.getByRole('button', { name: 'Remove' })).toHaveCount(0);
+  const saveButton = page.getByRole('button', { name: 'Save', exact: true });
+  await expect(saveButton).toBeVisible();
+  await expectTapTargets(page.locator('header button'));
+  await expectTargetGaps(page.locator('header button'), 8);
+
+  await expect(saveFailed(page)).toBeHidden({ timeout: 8_000 });
+  await expect(saveButton).toBeVisible();
+
+  await page.evaluate(() => Reflect.deleteProperty(window, 'failDigest'));
+  await saveButton.click();
+  await expect(saveButton).toHaveCount(0);
+  await expect(page.getByRole('button', { name: 'Remove' })).toBeVisible();
+
+  await page.reload();
+  await expect(paragraphs(page)).toHaveText([NOTES.rain]);
+  await close(page);
+  await expect(library(page)).toHaveCount(1);
+  await page.getByRole('button', { name: 'Paste' }).click();
+  await expect(textBox).toHaveValue('');
+});
+
+test('Retry binds to a record saved concurrently by another tab and immediately saves place and checkpoint', async ({
+  page,
+  context
+}) => {
+  await failSaves(page);
+  await page.goto('./');
+  await savesFail(page);
+  await page.getByLabel('Choose file').setInputFiles({
+    name: 'chapter.txt',
+    mimeType: 'text/plain',
+    buffer: CHAPTER
+  });
+  await laidOut(page);
+  await settled(page);
+  await expect(saveFailed(page)).toBeVisible();
+  await scrollToMiddle(page);
+  await nextFrames(page);
+  const place = await firstVisibleCharacter(page);
+
+  const other = await context.newPage();
+  await openText(other, 'chapter.txt', CHAPTER);
+  await close(other);
+  await other.close();
+
+  await savesWork(page);
+  await page.getByRole('button', { name: 'Save', exact: true }).click();
+  await expect(
+    page.getByRole('button', { name: 'Save', exact: true })
+  ).toHaveCount(0);
+  await expect(page.getByRole('button', { name: 'Remove' })).toBeVisible();
+  await expect(saveFailed(page)).toHaveCount(0);
+  await placeSaved(page);
+
+  await page.reload();
+  await laidOut(page);
+  await settled(page);
+  await expectSamePlace(page, place, 'after concurrent Retry and reload');
+});
+
+test('a #text= handoff that fails to save clears the hash without looping on reload and remains retryable', async ({
+  page
+}) => {
+  await failSaves(page);
+  await page.goto('./');
+  await savesKeepFailing(page);
+  const shared = 'Shared text that must not vanish.';
+  await page.goto(`./#text=${encodeURIComponent(shared)}`);
+  await expect(paragraphs(page)).toHaveText([shared]);
+  await expect(saveFailed(page)).toBeVisible();
+  expect(new URL(page.url()).hash).toBe('');
+
+  await page.reload();
+  await expect(page.locator('[data-reader]')).toHaveCount(0);
+  const textBox = page.getByRole('textbox', { name: 'Text' });
+  await expect(textBox).toHaveValue(shared);
+
+  await page.evaluate(() => sessionStorage.removeItem('failSaves'));
+  await page.getByRole('button', { name: 'Read text' }).click();
+  await expect(page.getByRole('button', { name: 'Remove' })).toBeVisible();
+  await close(page);
+  await expect(library(page)).toHaveCount(1);
+  await page.reload();
+  await expect(page.getByRole('textbox', { name: 'Text' })).toHaveCount(0);
+});
+
+test('saving a staged handoff preserves a pre-existing typed draft', async ({
+  page
+}) => {
+  await failSaves(page);
+  await page.goto('./');
+  await page.getByRole('button', { name: 'Paste' }).click();
+  const textBox = page.getByRole('textbox', { name: 'Text' });
+  const draft = 'Unfinished typed note that must survive handoffs.';
+  await textBox.fill(draft);
+
+  await savesKeepFailing(page);
+  const shared = 'Shared handoff text to retry.';
+  await page.goto(`./#text=${encodeURIComponent(shared)}`);
+  await expect(paragraphs(page)).toHaveText([shared]);
+  await expect(saveFailed(page)).toBeVisible();
+
+  await page.reload();
+  await expect(textBox).toHaveValue(shared);
+
+  await page.evaluate(() => sessionStorage.removeItem('failSaves'));
+  await page.getByRole('button', { name: 'Read text' }).click();
+  await expect(page.getByRole('button', { name: 'Remove' })).toBeVisible();
+  await close(page);
+  await expect(library(page)).toHaveCount(1);
+
+  await page.getByRole('button', { name: 'Paste' }).click();
+  await expect(textBox).toHaveValue(draft);
+  await page.reload();
+  await expect(textBox).toHaveValue(draft);
+});
+
+test('a #url= handoff whose import fails keeps the URL in the form for retry', async ({
+  page
+}) => {
+  await page.route(`${ARTICLE_URL}*`, (route) => route.abort('failed'));
+  await page.route(`${WORKER}**`, (route) => route.abort('failed'));
+  await page.goto(`./#url=${encodeURIComponent(ARTICLE_URL)}`);
+  await expect(page.getByRole('alert')).toHaveText(
+    "Couldn't reach the article service."
+  );
+  expect(new URL(page.url()).hash).toBe('');
+  await expect(page.getByRole('textbox', { name: 'Link' })).toHaveValue(
+    ARTICLE_URL
+  );
+});
+
+test('Close keeps the checkpoint and save-error warning until the async place save settles', async ({
+  page
+}) => {
+  await failSaves(page);
+  await page.addInitScript(() => {
+    const connections: IDBDatabase[] = [];
+    const pendingOpens: Array<() => void> = [];
+    Object.assign(window, {
+      connections,
+      releaseOpens: () => {
+        while (pendingOpens.length > 0) pendingOpens.shift()!();
+      }
+    });
+    const open = IDBFactory.prototype.open;
+    IDBFactory.prototype.open = function (...args) {
+      const request = open.apply(this, args);
+      if ('holdOpen' in window) {
+        let handler: ((event: Event) => void) | null = null;
+        Object.defineProperty(request, 'onsuccess', {
+          configurable: true,
+          get: () => handler,
+          set: (fn: ((event: Event) => void) | null) => {
+            handler = fn;
+          }
+        });
+        request.addEventListener('success', (event) => {
+          connections.push(request.result);
+          pendingOpens.push(() => handler?.call(request, event));
+        });
+      } else {
+        request.addEventListener('success', () =>
+          connections.push(request.result)
+        );
+      }
+      return request;
+    };
+  });
+
+  await openChapterInMiddle(page);
+  await placeSaved(page);
+  await savesFail(page);
+  await page.evaluate(() => scrollBy(0, 1_500));
+  await nextFrames(page);
+  await expect(saveFailed(page)).toBeVisible();
+
+  await savesWork(page);
+  await page.evaluate(() => {
+    for (const connection of (
+      window as unknown as { connections: IDBDatabase[] }
+    ).connections)
+      connection.close();
+    Object.assign(window, { holdOpen: true });
+  });
+  await page.evaluate(() => scrollBy(0, 1_500));
+  await nextFrames(page);
+  const place = await firstVisibleCharacter(page);
+  await close(page);
+
+  await expect(page.getByRole('button', { name: 'Paste' })).toBeVisible();
+  expect(
+    await page.evaluate(() => sessionStorage.getItem('clausewise:reading'))
+  ).not.toBeNull();
+  await expect(saveFailed(page)).toBeVisible();
+
+  await page.getByRole('button', { name: 'Open link' }).click();
+  await expect(page.getByRole('textbox', { name: 'Link' })).toBeVisible();
+
+  await page.evaluate(() => {
+    Reflect.deleteProperty(window, 'holdOpen');
+    (window as unknown as { releaseOpens: () => void }).releaseOpens();
+  });
+  await expect
+    .poll(() =>
+      page.evaluate(() => sessionStorage.getItem('clausewise:reading'))
+    )
+    .toBeNull();
+  await expect(saveFailed(page)).toHaveCount(0, { timeout: 2_000 });
+
+  await page.reload();
+  await expect(page.locator('[data-reader]')).toHaveCount(0);
+  await reopenChapter(page);
+  await expectSamePlace(page, place, 'after settled Close');
+
+  await page.evaluate(() => {
+    for (const connection of (
+      window as unknown as { connections: IDBDatabase[] }
+    ).connections)
+      connection.close();
+    Object.assign(window, { holdOpen: true });
+  });
+  await page.evaluate(() => scrollBy(0, 1_500));
+  await nextFrames(page);
+  await close(page);
+
+  await expect(page.getByRole('button', { name: 'Paste' })).toBeVisible();
+  expect(
+    await page.evaluate(() => sessionStorage.getItem('clausewise:reading'))
+  ).not.toBeNull();
+
+  await page.reload();
+  await expect(page.locator('[data-reader]')).toHaveCount(0);
+  await expect(page.getByRole('button', { name: 'Paste' })).toBeVisible();
+  expect(
+    await page.evaluate(() => sessionStorage.getItem('clausewise:reading'))
+  ).toBeNull();
+});
+
+test('another tab mutating the library refreshes an open home tab immediately and on visibilitychange', async ({
+  page,
+  context
+}) => {
+  await openText(page, 'rain.txt', NOTES.rain);
+  await close(page);
+  await expect(library(page)).toHaveText(['rain']);
+
+  const other = await context.newPage();
+  await openText(other, 'letter.txt', NOTES.letter);
+  await close(other);
+  await expect(library(page)).toHaveText(['letter', 'rain']);
+
+  const quiet = await context.newPage();
+  await quiet.addInitScript(() => {
+    Reflect.deleteProperty(window, 'BroadcastChannel');
+  });
+  await quiet.goto('./');
+  await expect(library(quiet)).toHaveText(['letter', 'rain']);
+
+  await openText(other, 'fire.txt', NOTES.fire);
+  await close(other);
+  await other.close();
+  await expect(library(quiet)).toHaveText(['letter', 'rain']);
+
+  await quiet.evaluate(() => {
+    document.dispatchEvent(new Event('visibilitychange'));
+  });
+  await expect(library(quiet)).toHaveText(['fire', 'letter', 'rain']);
+  await quiet.close();
+});
+
+test('when loading the library fails at startup, the home screen shows an error with Retry that loads once storage works', async ({
+  page
+}) => {
+  await page.addInitScript(() => {
+    const open = IDBFactory.prototype.open;
+    IDBFactory.prototype.open = function (...args) {
+      if (sessionStorage.getItem('blockOpen') !== null)
+        throw new DOMException('IndexedDB is blocked.', 'SecurityError');
+      return open.apply(this, args);
+    };
+  });
+  await openText(page, 'rain.txt', NOTES.rain);
+  await close(page);
+  await expect(saved(page, 'rain')).toBeVisible();
+
+  await page.evaluate(() => sessionStorage.setItem('blockOpen', '1'));
+  await page.reload();
+  await expect(page.getByRole('alert')).toHaveText("Library couldn't load.");
+  const retry = page.getByRole('button', { name: 'Retry', exact: true });
+  await expect(retry).toBeVisible();
+  await expectVisibleTapTarget(retry);
+  expect(await visibleLines(page)).toEqual([
+    ...CHOICES,
+    "Library couldn't load.",
+    'Retry'
+  ]);
+
+  await page.evaluate(() => sessionStorage.removeItem('blockOpen'));
+  await retry.click();
+  await expect(page.getByRole('alert')).toHaveCount(0);
+  await expect(saved(page, 'rain')).toBeVisible();
+});
+
+test('Remove all asks for confirmation, Cancel keeps the library, and confirming removes all with Undo', async ({
+  page
+}) => {
+  await saveNotes(page);
+  await page.getByRole('button', { name: 'Edit' }).click();
+  await page.getByRole('button', { name: 'Select all' }).click();
+  await page.getByRole('button', { name: 'Remove 3' }).click();
+
+  const dialog = page.getByRole('dialog', { name: 'Remove all 3?' });
+  await expect(dialog).toBeVisible();
+  await expectTapTargets(dialog.getByRole('button'));
+  await dialog.getByRole('button', { name: 'Cancel', exact: true }).click();
+  await expect(dialog).toHaveCount(0);
+  await expect(library(page)).toHaveCount(3);
+  await expect(page.getByRole('button', { name: 'Remove 3' })).toBeVisible();
+
+  await page.getByRole('button', { name: 'Remove 3' }).click();
+  await expect(dialog).toBeVisible();
+  await dialog.getByRole('button', { name: 'Remove all', exact: true }).click();
+  await expect(dialog).toHaveCount(0);
+  await expect(library(page)).toHaveCount(0);
+  const undo = page.getByRole('button', { name: 'Undo' });
+  await expect(page.getByText('Removed 3')).toBeVisible();
+  await undo.click();
+  await expect(library(page)).toHaveCount(3);
 });

@@ -57,6 +57,13 @@ const forget = (database: IDBDatabase) => {
 const connect = () =>
   new Promise<IDBDatabase>((resolve, reject) => {
     const request = indexedDB.open(DATABASE, 1);
+    let settled = false;
+    const settle = (then: () => void) => {
+      if (settled) return false;
+      settled = true;
+      then();
+      return true;
+    };
     request.onupgradeneeded = () => {
       request.result.createObjectStore(ENTRIES, { keyPath: 'key' });
       request.result.createObjectStore(DOCS);
@@ -65,14 +72,28 @@ const connect = () =>
         .createObjectStore(ALIASES, { keyPath: 'from' })
         .createIndex(ALIAS_TARGET, ALIAS_TARGET);
     };
+    request.onblocked = () => {
+      settle(() =>
+        reject(
+          new DOMException('Library database open was blocked.', 'AbortError')
+        )
+      );
+    };
     request.onsuccess = () => {
       const database = request.result;
-      database.onversionchange = () => forget(database);
-      database.onclose = () => forget(database);
-      ready = database;
-      resolve(database);
+      if (
+        !settle(() => {
+          database.onversionchange = () => forget(database);
+          database.onclose = () => forget(database);
+          ready = database;
+          resolve(database);
+        })
+      )
+        database.close();
     };
-    request.onerror = () => reject(request.error);
+    request.onerror = () => {
+      settle(() => reject(request.error));
+    };
   });
 
 const database = Effect.suspend(() =>
@@ -106,15 +127,31 @@ const failed = (database: IDBDatabase, cause: unknown) => {
 const lostConnection = (error: LibraryError) =>
   error._tag === 'LibraryRequestFailed' && isStale(error.cause);
 
+const startTransaction = (
+  opened: IDBDatabase,
+  mode: IDBTransactionMode,
+  strict: boolean
+) => {
+  if (!strict) return opened.transaction(STORES, mode);
+  try {
+    return opened.transaction(STORES, mode, { durability: 'strict' });
+  } catch (cause) {
+    if (isStale(cause)) throw cause;
+    return opened.transaction(STORES, mode);
+  }
+};
+
 const transaction = <A>(
   mode: IDBTransactionMode,
-  work: (stores: Stores) => () => A
+  work: (stores: Stores) => () => A,
+  options?: { readonly strict?: boolean }
 ): Effect.Effect<A, LibraryError> => {
+  const strict = options?.strict === true;
   const once = Effect.flatMap(database, (opened) =>
     Effect.callback<A, LibraryRequestFailed>((resume) => {
       let run: IDBTransaction | undefined;
       try {
-        const started = opened.transaction(STORES, mode);
+        const started = startTransaction(opened, mode, strict);
         run = started;
         const result = work({
           entries: started.objectStore(ENTRIES),
@@ -133,33 +170,55 @@ const transaction = <A>(
   return Effect.catchIf(once, lostConnection, () => once);
 };
 
-const readSaved = <A>(
+type StoredRecord =
+  | { readonly state: 'missing' }
+  | { readonly state: 'valid'; readonly saved: Saved }
+  | { readonly state: 'corrupt' };
+
+const readRecord = <A>(
   { entries, docs, places }: Stores,
   key: DocKey,
-  then: (saved: Saved | undefined) => A
+  then: (record: StoredRecord) => A
 ) => {
   let outcome: { readonly value: A } | undefined;
   const entry = entries.get(key);
   const doc = docs.get(key);
   const place = places.get(key);
   place.onsuccess = () => {
+    if (entry.result === undefined && doc.result === undefined) {
+      outcome = { value: then({ state: 'missing' }) };
+      return;
+    }
     const [parsedEntry, parsedDoc] = [
       parseEntry(entry.result),
       parseDoc(doc.result)
     ];
     outcome = {
       value: then(
-        parsedEntry &&
-          parsedDoc && {
-            entry: parsedEntry,
-            doc: parsedDoc,
-            place: parseAnchor(place.result)
-          }
+        parsedEntry && parsedDoc
+          ? {
+              state: 'valid',
+              saved: {
+                entry: parsedEntry,
+                doc: parsedDoc,
+                place: parseAnchor(place.result)
+              }
+            }
+          : { state: 'corrupt' }
       )
     };
   };
   return () => outcome?.value;
 };
+
+const readSaved = <A>(
+  stores: Stores,
+  key: DocKey,
+  then: (saved: Saved | undefined) => A
+) =>
+  readRecord(stores, key, (record) =>
+    then(record.state === 'valid' ? record.saved : undefined)
+  );
 
 const aliasTarget = (raw: unknown): DocKey | undefined =>
   typeof raw === 'object' &&
@@ -209,12 +268,27 @@ const touch = (entries: IDBObjectStore, saved: Saved, now: number): Saved => {
   return { ...saved, entry };
 };
 
-let persistRequested = false;
+let persisted = false;
+let persisting: Promise<void> | undefined;
 
 const persist = Effect.sync(() => {
-  if (persistRequested) return;
-  persistRequested = true;
-  navigator.storage?.persist?.().catch(() => false);
+  if (persisted || persisting !== undefined) return;
+  const request = navigator.storage?.persist;
+  if (typeof request !== 'function') return;
+  try {
+    persisting = Promise.resolve(request.call(navigator.storage))
+      .then(
+        (granted) => {
+          if (granted) persisted = true;
+        },
+        () => {}
+      )
+      .finally(() => {
+        persisting = undefined;
+      });
+  } catch {
+    persisting = undefined;
+  }
 });
 
 export const list: Effect.Effect<Entry[], LibraryError> = transaction(
@@ -268,30 +342,47 @@ export const keep = (
   doc: Doc,
   now: number
 ): Effect.Effect<Saved, LibraryError> =>
-  transaction('readwrite', (stores) => {
-    stores.aliases.delete(key);
-    if (requested !== key) putAlias(stores, requested, key, true);
-    const fresh: Saved = {
-      entry: {
-        key,
-        id: crypto.randomUUID(),
-        title: doc.title,
-        kind: doc.origin.kind,
-        added: now,
-        opened: now
-      },
-      doc,
-      place: undefined
-    };
-    const kept = readSaved(stores, key, (saved) => {
-      if (saved !== undefined) return touch(stores.entries, saved, now);
-      stores.entries.put(fresh.entry);
-      stores.docs.put(doc, key);
-      stores.places.delete(key);
-      return fresh;
-    });
-    return () => kept() ?? fresh;
-  }).pipe(Effect.tap(() => persist));
+  transaction(
+    'readwrite',
+    (stores) => {
+      const fresh: Saved = {
+        entry: {
+          key,
+          id: crypto.randomUUID(),
+          title: doc.title,
+          kind: doc.origin.kind,
+          added: now,
+          opened: now
+        },
+        doc,
+        place: undefined
+      };
+      const kept = readRecord(stores, key, (record): Saved | undefined => {
+        if (record.state === 'corrupt') return undefined;
+        stores.aliases.delete(key);
+        if (requested !== key) putAlias(stores, requested, key, true);
+        if (record.state === 'valid')
+          return touch(stores.entries, record.saved, now);
+        stores.entries.put(fresh.entry);
+        stores.docs.put(doc, key);
+        stores.places.delete(key);
+        return fresh;
+      });
+      return () => kept();
+    },
+    { strict: true }
+  ).pipe(
+    Effect.flatMap((saved) =>
+      saved === undefined
+        ? Effect.fail(
+            new LibraryRequestFailed({
+              cause: new Error('Existing library record is unreadable.')
+            })
+          )
+        : Effect.succeed(saved)
+    ),
+    Effect.tap(() => persist)
+  );
 
 export const alias = (
   from: DocKey,
@@ -329,48 +420,64 @@ export const savePlace = (
 export const remove = (
   listed: readonly Listed[]
 ): Effect.Effect<Removed[], LibraryError> =>
-  transaction('readwrite', (stores) => {
-    const removed: Removed[] = [];
-    for (const { key, id } of listed) {
-      const entry = stores.entries.get(key);
-      entry.onsuccess = () => {
-        if (parseEntry(entry.result)?.id !== id) return;
-        const saved = readSaved(stores, key, (found) => found);
-        const aliases = stores.aliases.index(ALIAS_TARGET).getAllKeys(key);
-        stores.entries.delete(key);
-        stores.docs.delete(key);
-        stores.places.delete(key);
-        aliases.onsuccess = () => {
-          for (const from of aliases.result) stores.aliases.delete(from);
-          const found = saved();
-          if (found !== undefined)
-            removed.push({ saved: found, aliases: aliases.result as DocKey[] });
+  transaction(
+    'readwrite',
+    (stores) => {
+      const removed: Removed[] = [];
+      for (const { key, id } of listed) {
+        const entry = stores.entries.get(key);
+        entry.onsuccess = () => {
+          if (parseEntry(entry.result)?.id !== id) return;
+          const saved = readSaved(stores, key, (found) => found);
+          const aliases = stores.aliases.index(ALIAS_TARGET).getAllKeys(key);
+          stores.entries.delete(key);
+          stores.docs.delete(key);
+          stores.places.delete(key);
+          aliases.onsuccess = () => {
+            for (const from of aliases.result) stores.aliases.delete(from);
+            const found = saved();
+            if (found !== undefined)
+              removed.push({
+                saved: found,
+                aliases: aliases.result as DocKey[]
+              });
+          };
         };
-      };
-    }
-    return () => removed;
-  });
+      }
+      return () => removed;
+    },
+    { strict: true }
+  );
 
 export const restore = (
   removed: readonly Removed[]
 ): Effect.Effect<number, LibraryError> =>
-  transaction('readwrite', (stores) => {
-    let restored = 0;
-    for (const { saved, aliases } of removed) {
-      const { entry, doc, place } = saved;
-      const existing = stores.entries.getKey(entry.key);
-      existing.onsuccess = () => {
-        if (existing.result !== undefined) return;
-        stores.aliases.delete(entry.key);
-        stores.entries.put(entry);
-        stores.docs.put(doc, entry.key);
-        if (place !== undefined) stores.places.put(place, entry.key);
-        restored += 1;
-      };
-      for (const from of aliases) putAlias(stores, from, entry.key, false);
-    }
-    return () => restored;
-  });
+  transaction(
+    'readwrite',
+    (stores) => {
+      let restored = 0;
+      for (const { saved, aliases } of removed) {
+        const { entry, doc, place } = saved;
+        const existingEntry = stores.entries.getKey(entry.key);
+        const existingDoc = stores.docs.getKey(entry.key);
+        existingDoc.onsuccess = () => {
+          if (
+            existingEntry.result !== undefined ||
+            existingDoc.result !== undefined
+          )
+            return;
+          stores.aliases.delete(entry.key);
+          stores.entries.put(entry);
+          stores.docs.put(doc, entry.key);
+          if (place !== undefined) stores.places.put(place, entry.key);
+          restored += 1;
+        };
+        for (const from of aliases) putAlias(stores, from, entry.key, false);
+      }
+      return () => restored;
+    },
+    { strict: true }
+  );
 
 export type Outcome<A> =
   | { readonly ok: true; readonly value: A }

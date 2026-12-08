@@ -10,8 +10,32 @@
   import { Button } from '#lib/components/ui/button/index.js';
   import { Checkbox } from '#lib/components/ui/checkbox/index.js';
   import { Input } from '#lib/components/ui/input/index.js';
+  import * as Sheet from '#lib/components/ui/sheet/index.js';
   import { Textarea } from '#lib/components/ui/textarea/index.js';
+  import {
+    clearClosedCheckpoint,
+    forgetCheckpoint,
+    forgetClosedCheckpoint,
+    markCheckpointClosed,
+    readCheckpoint,
+    saveCheckpoint
+  } from '#lib/checkpoint.js';
   import type { Doc, Source } from '#lib/document.js';
+  import {
+    clearDraftField,
+    clearHandoff,
+    editDraftField,
+    finishSubmittedField,
+    loadDrafts,
+    loadHandoff,
+    saveHandoff,
+    stageHandoff,
+    unstageHandoff,
+    type DraftKind,
+    type FormDrafts,
+    type PendingHandoff,
+    type StagedHandoff
+  } from '#lib/drafts.js';
   import { sourceFromHash } from '#lib/import/handoff.js';
   import { parseLink } from '#lib/import/link.js';
   import { pastedSource } from '#lib/import/paste.js';
@@ -28,7 +52,11 @@
     Removed,
     Saved
   } from '#lib/library/library.js';
-  import { parseAnchor, readPercent, type Anchor } from '#lib/reader/anchor.js';
+  import {
+    openLibraryChannel,
+    type LibraryChannel
+  } from '#lib/library/sync.js';
+  import { readPercent, type Anchor } from '#lib/reader/anchor.js';
   import { warmLayout } from '#lib/reader/layouter.js';
   import Reader from '#lib/reader/reader.svelte';
 
@@ -40,14 +68,15 @@
         readonly kind: 'reading';
         readonly doc: Doc;
         readonly saved: Saved | undefined;
+        readonly retrySave?: (() => void) | undefined;
       };
   type Library = typeof import('#lib/library/library.js');
 
+  const UNLOADABLE = "Library couldn't load.";
   const UNOPENABLE = "This couldn't be opened.";
   const UNREMOVABLE = "This couldn't be removed.";
   const UNRESTORABLE = "This couldn't be restored.";
   const UNSAVED = "This couldn't be saved.";
-  const READING = 'clausewise:reading';
   const NOT_LOADED = { ok: false, error: undefined } as const;
   const TOAST_MS = 5000;
   const ACCEPTED_FILES =
@@ -56,9 +85,13 @@
   let entry = $state<Entry>('choose');
   let view = $state<View>({ kind: 'form' });
   let listed = $state<readonly Listing[]>([]);
+  let listLoaded = $state(false);
+  let listFailed = $state(false);
+  let confirmRemoveAll = $state(false);
   const opened = $derived(view.kind === 'reading' ? view.saved : undefined);
   let text = $state('');
   let link = $state('');
+  let stagedHandoff = $state<StagedHandoff | undefined>(undefined);
   let fileInput = $state<HTMLInputElement | null>(null);
   let textArea = $state<HTMLTextAreaElement | null>(null);
   let linkInput = $state<HTMLInputElement | null>(null);
@@ -72,6 +105,10 @@
   const editingNow = $derived(editing && listed.length > 0);
   let editButton = $state<HTMLButtonElement | null>(null);
   let selectButton = $state<HTMLButtonElement | null>(null);
+  let channel: LibraryChannel | undefined;
+  let activeHandoff: PendingHandoff | undefined;
+
+  const notifyLibrary = () => channel?.notify();
 
   const pendingTitle = (source: Source) => {
     switch (source.kind) {
@@ -100,60 +137,26 @@
 
   const refreshList = async () => {
     const found = await fromLibrary((library) => library.list);
-    if (found.ok) listed = found.value;
-    if (listed.length === 0) editing = false;
+    if (found.ok) {
+      listed = found.value;
+      listLoaded = true;
+      listFailed = false;
+    } else if (!listLoaded) {
+      listFailed = true;
+    }
+    if (listed.length === 0) {
+      editing = false;
+      confirmRemoveAll = false;
+    } else if (!allChosen) {
+      confirmRemoveAll = false;
+    }
   };
 
   const checkpoint = (
     { entry: { key, id } }: Saved,
     place: Anchor,
     read?: number
-  ) => {
-    try {
-      sessionStorage.setItem(
-        READING,
-        JSON.stringify({
-          key,
-          id,
-          ...place,
-          ...(read === undefined ? {} : { read })
-        })
-      );
-    } catch {
-      return;
-    }
-  };
-
-  const forgetCheckpoint = () => {
-    try {
-      sessionStorage.removeItem(READING);
-    } catch {
-      return;
-    }
-  };
-
-  const lastCheckpoint = () => {
-    try {
-      const stored: unknown = JSON.parse(sessionStorage.getItem(READING) ?? '');
-      if (typeof stored !== 'object' || stored === null) return undefined;
-      const { key, id, read } = stored as Record<string, unknown>;
-      const place = parseAnchor(stored);
-      const validRead =
-        typeof read === 'number' &&
-        Number.isFinite(read) &&
-        read >= 0 &&
-        read <= 1
-          ? read
-          : undefined;
-      return typeof key === 'string' &&
-        typeof id === 'string' &&
-        place !== undefined
-        ? { key: key as DocKey, id, place, read: validRead }
-        : undefined;
-    } catch {
-      return undefined;
-    }
-  };
+  ) => saveCheckpoint(key, id, place, read);
 
   const unsaved = (retry: () => void) =>
     toast.error(UNSAVED, {
@@ -191,8 +194,8 @@
     return undefined;
   };
 
-  const read = (doc: Doc, saved: Saved | undefined) => {
-    view = { kind: 'reading', doc, saved };
+  const read = (doc: Doc, saved: Saved | undefined, retrySave?: () => void) => {
+    view = { kind: 'reading', doc, saved, retrySave };
     if (saved === undefined) forgetCheckpoint();
     else
       checkpoint(
@@ -211,57 +214,103 @@
     }
   };
 
-  const open = async (source: Source, cleared: () => void = () => {}) => {
+  const open = async (
+    source: Source,
+    cleared: () => void = () => {},
+    onImportError?: () => void
+  ) => {
     const current = ++attempt;
     toast.dismiss(UNSAVED);
     view = { kind: 'importing', title: pendingTitle(source) };
-    const requested = await keyOf(source);
+    let requested = await keyOf(source);
     const existing =
       requested === undefined ? undefined : await openSaved(requested, source);
     if (current !== attempt) return;
     if (existing !== undefined) {
       cleared();
+      notifyLibrary();
       return read(existing.doc, existing);
     }
     const outcome = await importOutcome(source);
     if (current !== attempt) return;
     if (!outcome.ok) {
+      onImportError?.();
       view = { kind: 'form', error: outcome.error.message };
       return;
     }
-    if (requested === undefined) {
-      cleared();
-      return read(outcome.doc, undefined);
-    }
     const { doc } = outcome;
-    const keep = () =>
-      fromLibrary((library) =>
-        library.keep(docKey(doc, requested), requested, doc, Date.now())
+    const keep = async () => {
+      const key = requested ?? (await keyOf(source));
+      if (key === undefined) return NOT_LOADED;
+      requested = key;
+      return fromLibrary((library) =>
+        library.keep(docKey(doc, key), key, doc, Date.now())
       );
-    const kept = await keep();
-    if (current !== attempt) return;
-    cleared();
-    if (kept.ok) return read(kept.value.doc, kept.value);
-    read(doc, undefined);
-    const retry = async () => {
-      if (current !== attempt) return;
-      const again = await keep();
-      if (current !== attempt) return;
-      if (!again.ok) return unsaved(() => void retry());
-      if (again.value.doc === doc && view.kind === 'reading')
-        view = { ...view, saved: again.value };
     };
+    const kept = requested === undefined ? NOT_LOADED : await keep();
+    if (current !== attempt) return;
+    if (kept.ok) {
+      cleared();
+      notifyLibrary();
+      return read(kept.value.doc, kept.value);
+    }
+    let retrying = false;
+    const retry = async () => {
+      if (retrying || current !== attempt) return;
+      retrying = true;
+      try {
+        const again = await keep();
+        if (current !== attempt) return;
+        if (!again.ok) return unsaved(() => void retry());
+        cleared();
+        toast.dismiss(UNSAVED);
+        notifyLibrary();
+        if (view.kind === 'reading') {
+          checkpoint(
+            again.value,
+            { index: 0, offset: 0 },
+            again.value.entry.read
+          );
+          view = { ...view, saved: again.value, retrySave: undefined };
+        }
+      } finally {
+        retrying = false;
+      }
+    };
+    read(doc, undefined, () => void retry());
     unsaved(() => void retry());
   };
 
-  const clearText = () => {
-    text = '';
-    entry = 'choose';
+  const currentDrafts = (): FormDrafts => ({
+    text,
+    link,
+    staged: stagedHandoff
+  });
+
+  const applyDrafts = (next: FormDrafts) => {
+    text = next.text;
+    link = next.link;
+    stagedHandoff = next.staged;
   };
 
-  const clearLink = () => {
-    link = '';
-    entry = 'choose';
+  const clearSubmitted = (
+    kind: DraftKind,
+    submitted: string,
+    fromHandoff: boolean
+  ) => {
+    const result = finishSubmittedField(
+      currentDrafts(),
+      kind,
+      submitted,
+      fromHandoff
+    );
+    applyDrafts(result.drafts);
+    if (result.cleared) entry = 'choose';
+  };
+
+  const stageHandoffInForm = (source: PendingHandoff) => {
+    applyDrafts(stageHandoff(currentDrafts(), source));
+    entry = source.kind;
   };
 
   const forgetError = () => {
@@ -299,14 +348,16 @@
       library.openSaved(key, Date.now())
     );
     if (current !== attempt) return;
-    if (existing.ok && existing.value !== undefined)
+    if (existing.ok && existing.value !== undefined) {
+      notifyLibrary();
       return read(existing.value.doc, existing.value);
+    }
     view = { kind: 'form', error: UNOPENABLE };
     void refreshList();
   };
 
   const resume = async () => {
-    const last = lastCheckpoint();
+    const last = readCheckpoint();
     if (last === undefined) return;
     const current = ++attempt;
     view = { kind: 'importing', title: '' };
@@ -314,22 +365,45 @@
       library.openSaved(last.key, Date.now())
     );
     if (current !== attempt) return;
-    if (existing.ok && existing.value?.entry.id === last.id)
+    if (existing.ok && existing.value?.entry.id === last.id) {
+      notifyLibrary();
       return read(existing.value.doc, {
         ...existing.value,
         entry: { ...existing.value.entry, read: last.read },
         place: last.place
       });
+    }
     if (existing.ok) forgetCheckpoint();
     view = { kind: 'form' };
   };
 
-  const close = () => {
+  const close = (settled?: Promise<void>) => {
+    const closing = view.kind === 'reading' ? view.saved?.entry : undefined;
+    const closingHandoff =
+      view.kind === 'reading' &&
+      view.saved === undefined &&
+      activeHandoff !== undefined
+        ? activeHandoff
+        : undefined;
     attempt++;
-    forgetCheckpoint();
-    toast.dismiss(UNSAVED);
+    const finish = () => {
+      if (closing !== undefined)
+        forgetClosedCheckpoint(closing.key, closing.id);
+      if (view.kind === 'form') toast.dismiss(UNSAVED);
+      void refreshList();
+    };
+    if (closingHandoff !== undefined) {
+      stageHandoffInForm(closingHandoff);
+      activeHandoff = undefined;
+    }
     view = { kind: 'form' };
-    void refreshList();
+    if (closing === undefined || settled === undefined) {
+      if (closing !== undefined) forgetCheckpoint();
+      finish();
+    } else {
+      markCheckpointClosed(closing.key, closing.id);
+      void settled.finally(finish);
+    }
   };
 
   const percent = (read: number) => `${String(readPercent(read))}%`;
@@ -348,8 +422,9 @@
         library.savePlace(key, id, place, read)
       );
       if (written.ok) {
-        if (warned) toast.dismiss(UNSAVED);
+        if (warned && reader === attempt) toast.dismiss(UNSAVED);
         warned = false;
+        if (written.value) notifyLibrary();
         return written.value;
       }
       if (!warned && reader === attempt) {
@@ -424,6 +499,7 @@
         removed,
         byKeyboard
       );
+    if (restored.value > 0) notifyLibrary();
     await refreshList();
     if (byKeyboard) await focusHome(removed[0]?.saved.entry.key);
   };
@@ -437,6 +513,7 @@
     const keys = new Set(leaving.map(({ key }) => key));
     listed = listed.filter((other) => !keys.has(other.key));
     editing = false;
+    confirmRemoveAll = false;
     chosen = [];
     attempt++;
     forgetCheckpoint();
@@ -444,6 +521,7 @@
     view = { kind: 'form' };
     const removed = await fromLibrary((library) => library.remove(leaving));
     if (removed.ok && removed.value.length > 0) {
+      notifyLibrary();
       offerRestore(
         toast,
         removedMessage(removed.value),
@@ -467,6 +545,7 @@
 
   const stopEditing = async () => {
     editing = false;
+    confirmRemoveAll = false;
     chosen = [];
     await tick();
     editButton?.focus();
@@ -490,9 +569,25 @@
 
   const openHandoff = () => {
     const source = sourceFromHash(location.hash);
-    if (source === undefined) return;
-    replaceState(resolve('/'), page.state);
-    void open(source);
+    if (source === undefined || source.kind === 'file') return;
+    applyDrafts(unstageHandoff(currentDrafts()));
+    const pending: PendingHandoff = source;
+    activeHandoff = pending;
+    const staged = saveHandoff(pending);
+    if (staged) replaceState(resolve('/'), page.state);
+    void open(
+      pending,
+      () => {
+        clearHandoff();
+        if (activeHandoff === pending) activeHandoff = undefined;
+        if (!staged && location.hash !== '')
+          replaceState(resolve('/'), page.state);
+      },
+      () => {
+        stageHandoffInForm(pending);
+        if (activeHandoff === pending) activeHandoff = undefined;
+      }
+    );
   };
 
   $effect(() => {
@@ -503,9 +598,25 @@
   onMount(() => {
     const early = window.clausewiseEarly;
     early?.stop();
+    clearClosedCheckpoint();
+    const savedDrafts = loadDrafts();
+    text = savedDrafts.text;
+    link = savedDrafts.link;
+    const pendingHandoff = loadHandoff();
+    const hasHash = sourceFromHash(location.hash) !== undefined;
+    const hasFile = (fileInput?.files?.length ?? 0) > 0;
     if (early?.choice === 'link') entry = 'link';
     if (early?.choice === 'paste') void pasteFrom(early.pasted);
     if (early?.resume === true && early.choice === undefined) void resume();
+    if (
+      early?.choice === undefined &&
+      early?.resume !== true &&
+      !hasHash &&
+      !hasFile
+    ) {
+      if (pendingHandoff !== undefined) stageHandoffInForm(pendingHandoff);
+      else if (savedDrafts.active !== undefined) entry = savedDrafts.active;
+    }
     delete document.documentElement.dataset.resuming;
     void refreshList();
     if (typeof requestIdleCallback === 'function')
@@ -517,8 +628,18 @@
       else fileInput.value = '';
     }
     openHandoff();
+    channel = openLibraryChannel(() => void refreshList());
+    const onVisibility = () => {
+      if (document.visibilityState === 'visible') void refreshList();
+    };
     addEventListener('hashchange', openHandoff);
-    return () => removeEventListener('hashchange', openHandoff);
+    document.addEventListener('visibilitychange', onVisibility);
+    return () => {
+      removeEventListener('hashchange', openHandoff);
+      document.removeEventListener('visibilitychange', onVisibility);
+      channel?.close();
+      channel = undefined;
+    };
   });
 </script>
 
@@ -569,13 +690,26 @@
           class="flex flex-col gap-2"
           onsubmit={(event) => {
             event.preventDefault();
-            void open({ kind: 'text', text }, clearText);
+            const submitted = text;
+            const fromHandoff = stagedHandoff?.kind === 'text';
+            void open({ kind: 'text', text: submitted }, () =>
+              clearSubmitted('text', submitted, fromHandoff)
+            );
           }}
         >
           <Textarea
             bind:ref={textArea}
             bind:value={text}
-            oninput={forgetError}
+            oninput={(event) => {
+              applyDrafts(
+                editDraftField(
+                  currentDrafts(),
+                  'text',
+                  event.currentTarget.value
+                )
+              );
+              forgetError();
+            }}
             aria-label="Text"
           />
           {#if text !== ''}
@@ -590,7 +724,7 @@
                 size="icon-lg"
                 aria-label="Clear"
                 onclick={() => {
-                  text = '';
+                  applyDrafts(clearDraftField(currentDrafts(), 'text'));
                   forgetError();
                   textArea?.focus();
                 }}><XIcon /></Button
@@ -603,7 +737,11 @@
           class="flex flex-col gap-2"
           onsubmit={(event) => {
             event.preventDefault();
-            void open({ kind: 'link', url: link }, clearLink);
+            const submitted = link;
+            const fromHandoff = stagedHandoff?.kind === 'link';
+            void open({ kind: 'link', url: submitted }, () =>
+              clearSubmitted('link', submitted, fromHandoff)
+            );
           }}
         >
           <div class="flex gap-2">
@@ -618,7 +756,16 @@
                 spellcheck={false}
                 placeholder="https://"
                 aria-label="Link"
-                oninput={forgetError}
+                oninput={(event) => {
+                  applyDrafts(
+                    editDraftField(
+                      currentDrafts(),
+                      'link',
+                      event.currentTarget.value
+                    )
+                  );
+                  forgetError();
+                }}
               />
             </div>
             {#if link !== ''}
@@ -627,7 +774,7 @@
                 size="icon-lg"
                 aria-label="Clear"
                 onclick={() => {
-                  link = '';
+                  applyDrafts(clearDraftField(currentDrafts(), 'link'));
                   forgetError();
                   linkInput?.focus();
                 }}><XIcon /></Button
@@ -667,8 +814,13 @@
                 <Button
                   variant="destructive"
                   size="lg"
-                  onclick={(event) => void remove(picked, event.detail === 0)}
-                  >Remove {picked.length}</Button
+                  onclick={(event) => {
+                    if (allChosen && picked.length > 1) {
+                      confirmRemoveAll = true;
+                      return;
+                    }
+                    void remove(picked, event.detail === 0);
+                  }}>Remove {picked.length}</Button
                 >
               {/if}
               <Button
@@ -724,8 +876,37 @@
           {/each}
         </ul>
       </section>
+    {:else if listFailed}
+      <section class="flex items-center justify-between gap-2 border-t pt-2">
+        <p role="alert" class="text-destructive">{UNLOADABLE}</p>
+        <Button variant="outline" size="lg" onclick={() => void refreshList()}
+          >Retry</Button
+        >
+      </section>
     {/if}
   </main>
+  <Sheet.Root bind:open={confirmRemoveAll}>
+    <Sheet.Content side="bottom" showCloseButton={false}>
+      <Sheet.Header>
+        <Sheet.Title>Remove all {picked.length}?</Sheet.Title>
+      </Sheet.Header>
+      <Sheet.Footer>
+        <Button
+          variant="destructive"
+          size="lg"
+          onclick={(event) => {
+            confirmRemoveAll = false;
+            void remove(picked, event.detail === 0);
+          }}>Remove all</Button
+        >
+        <Sheet.Close>
+          {#snippet child({ props })}
+            <Button {...props} variant="outline" size="lg">Cancel</Button>
+          {/snippet}
+        </Sheet.Close>
+      </Sheet.Footer>
+    </Sheet.Content>
+  </Sheet.Root>
 {:else}
   {#key attempt}
     <Reader
@@ -737,6 +918,9 @@
       {onplace}
       onremove={opened &&
         ((byKeyboard) => void remove([opened.entry], byKeyboard))}
+      onsave={view.kind === 'reading' && view.saved === undefined
+        ? view.retrySave
+        : undefined}
     />
   {/key}
 {/if}
