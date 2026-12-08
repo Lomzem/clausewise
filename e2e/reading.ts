@@ -3,6 +3,21 @@ import { expect, type Locator, type Page } from '@playwright/test';
 export const article = (page: Page) => page.locator('article:not([aria-busy])');
 export const paragraphs = (page: Page) => article(page).locator('p');
 export const rows = (page: Page) => article(page).locator('[data-depth]');
+export const IMPORT_CHOICES = ['Paste', 'Open link', 'Choose file'] as const;
+
+export const cloudEnvConfigured = () =>
+  Boolean(
+    process.env.PUBLIC_CONVEX_URL?.trim() &&
+    process.env.PUBLIC_CONVEX_SITE_URL?.trim()
+  );
+
+export const homeChoices = async (page: Page): Promise<readonly string[]> => {
+  const hasSignIn =
+    cloudEnvConfigured() ||
+    (await page.getByRole('button', { name: 'Sign in', exact: true }).count()) >
+      0;
+  return hasSignIn ? ['Sign in', ...IMPORT_CHOICES] : [...IMPORT_CHOICES];
+};
 
 export const shot = (page: Page, name: string) =>
   page.screenshot({ path: `test-results/screens/${name}.png` });

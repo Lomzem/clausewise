@@ -8,6 +8,7 @@ import {
   expectTapTargets,
   expectVisibleTapTarget,
   firstVisibleCharacter,
+  homeChoices,
   laidOut,
   nextFrames,
   openText,
@@ -34,7 +35,6 @@ const PHRASE_URL = 'https://en.wikipedia.org/wiki/Phrase';
 const TERM_URL = 'https://en.wikipedia.org/wiki/Term';
 const PHRASE = ARTICLE.replaceAll('Clause', 'Phrase');
 const WORKER = 'https://clausewise-fetch.lawjaylee1.workers.dev/';
-const CHOICES = ['Paste', 'Open link', 'Choose file'];
 const LONG_TITLES = [
   'The Adventure of the Speckled Band and Other Stories, Part One',
   'The Adventure of the Speckled Band and Other Stories, Part Two'
@@ -250,7 +250,11 @@ test('an imported document is listed after a reload and opens from the list', as
   await close(page);
   await page.reload();
   await expect(saved(page, 'rain')).toBeVisible();
-  expect(await visibleLines(page)).toEqual([...CHOICES, 'Edit', 'rain']);
+  expect(await visibleLines(page)).toEqual([
+    ...(await homeChoices(page)),
+    'Edit',
+    'rain'
+  ]);
   await expectTapTargets(library(page).getByRole('button'));
 
   await saved(page, 'rain').click();
@@ -270,7 +274,7 @@ test('the list puts the most recently opened document first', async ({
   await close(page);
   await expect(library(page)).toHaveText(['rain', 'fire', 'letter']);
   expect(await visibleLines(page)).toEqual([
-    ...CHOICES,
+    ...(await homeChoices(page)),
     'Edit',
     'rain',
     'fire',
@@ -315,7 +319,7 @@ test('a removed document disappears at once and Undo brings it back', async ({
   const undo = await removeOpenDocument(page);
   await expect(library(page)).toHaveCount(0);
   expect(await visibleLines(page)).toEqual([
-    ...CHOICES,
+    ...(await homeChoices(page)),
     'Removed “rain”',
     'Undo'
   ]);
@@ -333,7 +337,7 @@ test('a removed document stays removed after a reload', async ({ page }) => {
   await page.reload();
   await expect(page.getByRole('button', { name: 'Paste' })).toBeVisible();
   await page.waitForLoadState('networkidle');
-  expect(await visibleLines(page)).toEqual(CHOICES);
+  expect(await visibleLines(page)).toEqual(await homeChoices(page));
 });
 
 test('importing the same EPUB again opens the saved entry at its place', async ({
@@ -543,7 +547,7 @@ test('a remove that fails keeps the document and says so', async ({ page }) => {
   await expect(saved(page, 'rain')).toBeVisible();
   await animationsDone(page);
   expect(await visibleLines(page)).toEqual([
-    ...CHOICES,
+    ...(await homeChoices(page)),
     'Edit',
     'rain',
     "This couldn't be removed."
@@ -703,7 +707,7 @@ test('an Undo that fails says so, and Retry brings the document back', async ({
   await expect(retry).toBeVisible();
   await animationsDone(page);
   expect(await visibleLines(page)).toEqual([
-    ...CHOICES,
+    ...(await homeChoices(page)),
     "This couldn't be restored.",
     'Retry'
   ]);
@@ -730,7 +734,7 @@ test('Remove after another tab removed the document closes the reader without Un
   await expect(page.getByRole('button', { name: 'Paste' })).toBeVisible();
   await page.waitForTimeout(500);
   await animationsDone(page);
-  expect(await visibleLines(page)).toEqual(CHOICES);
+  expect(await visibleLines(page)).toEqual(await homeChoices(page));
 });
 
 test('Remove from the keyboard moves focus to Undo, and Undo moves it to the restored document', async ({
@@ -1552,7 +1556,7 @@ test('when loading the library fails at startup, the home screen shows an error 
   await expect(retry).toBeVisible();
   await expectVisibleTapTarget(retry);
   expect(await visibleLines(page)).toEqual([
-    ...CHOICES,
+    ...(await homeChoices(page)),
     "Library couldn't load.",
     'Retry'
   ]);

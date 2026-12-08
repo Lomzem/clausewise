@@ -10,13 +10,14 @@ import { handle } from './handler';
 import worker from './index';
 
 const WORKER = 'https://clausewise-fetch.lawjaylee1.workers.dev/';
-const PAGES = 'https://lomzem.github.io';
+const APP_ORIGIN = 'https://clausewise.lomzem.dev';
+const LEGACY_PAGES = 'https://lomzem.github.io';
 const FIVE_MIB = 5 * 1024 * 1024;
 
 const proxied = (target: string, init: RequestInit = {}) =>
   new Request(`${WORKER}?url=${encodeURIComponent(target)}`, {
     ...init,
-    headers: { Origin: PAGES, ...init.headers }
+    headers: { Origin: APP_ORIGIN, ...init.headers }
   });
 
 const html = (body: BodyInit, headers: HeadersInit = {}) =>
@@ -294,6 +295,13 @@ describe('origin lock', () => {
   test.each([
     ['no Origin', undefined],
     ['another site', 'https://evil.example'],
+    [
+      'a look-alike host for clausewise',
+      'https://clausewise.lomzem.dev.evil.com'
+    ],
+    ['a look-alike prefix host', 'https://evil-clausewise.lomzem.dev'],
+    ['a subdomain of clausewise', 'https://sub.clausewise.lomzem.dev'],
+    ['the app origin over http', 'http://clausewise.lomzem.dev'],
     ['a look-alike host', 'https://lomzem.github.io.evil.example'],
     ['the Pages origin over http', 'http://lomzem.github.io'],
     ['localhost over https', 'https://localhost:5173'],
@@ -310,18 +318,35 @@ describe('origin lock', () => {
     await errorOf(response);
   });
 
-  test.each([PAGES, 'http://localhost:5173', 'http://127.0.0.1:4173'])(
-    'answers a GET preflight from %s',
+  test.each([
+    APP_ORIGIN,
+    LEGACY_PAGES,
+    'http://localhost:5173',
+    'http://127.0.0.1:4173'
+  ])('answers a GET preflight from %s', async (origin) => {
+    const response = await worker.fetch(
+      new Request(WORKER, {
+        method: 'OPTIONS',
+        headers: { Origin: origin, 'Access-Control-Request-Method': 'GET' }
+      })
+    );
+    expect(response.status).toBe(204);
+    expect(response.headers.get('Access-Control-Allow-Origin')).toBe(origin);
+    expect(response.headers.get('Access-Control-Allow-Methods')).toBe('GET');
+    expect(response.headers.get('Vary')).toBe('Origin');
+  });
+
+  test.each([APP_ORIGIN, LEGACY_PAGES])(
+    'grants CORS on GET from %s',
     async (origin) => {
       const response = await worker.fetch(
-        new Request(WORKER, {
-          method: 'OPTIONS',
-          headers: { Origin: origin, 'Access-Control-Request-Method': 'GET' }
-        })
+        proxied('https://blog.example/post', { headers: { Origin: origin } })
       );
-      expect(response.status).toBe(204);
+      expect(response.status).toBe(200);
       expect(response.headers.get('Access-Control-Allow-Origin')).toBe(origin);
-      expect(response.headers.get('Access-Control-Allow-Methods')).toBe('GET');
+      expect(response.headers.get('Access-Control-Expose-Headers')).toBe(
+        'X-Final-URL'
+      );
       expect(response.headers.get('Vary')).toBe('Origin');
     }
   );
@@ -331,7 +356,9 @@ describe('origin lock', () => {
       proxied('https://blog.example/post', { method: 'POST' })
     );
     expect(response.status).toBe(405);
-    expect(response.headers.get('Access-Control-Allow-Origin')).toBe(PAGES);
+    expect(response.headers.get('Access-Control-Allow-Origin')).toBe(
+      APP_ORIGIN
+    );
     await errorOf(response);
   });
 });
@@ -339,10 +366,12 @@ describe('origin lock', () => {
 describe('request validation', () => {
   test('rejects a missing url parameter with 400', async () => {
     const response = await worker.fetch(
-      new Request(WORKER, { headers: { Origin: PAGES } })
+      new Request(WORKER, { headers: { Origin: APP_ORIGIN } })
     );
     expect(response.status).toBe(400);
-    expect(response.headers.get('Access-Control-Allow-Origin')).toBe(PAGES);
+    expect(response.headers.get('Access-Control-Allow-Origin')).toBe(
+      APP_ORIGIN
+    );
     await errorOf(response);
   });
 
@@ -354,7 +383,9 @@ describe('request validation', () => {
   ])('rejects %s with 400 before any upstream request', async (target) => {
     const response = await worker.fetch(proxied(target));
     expect(response.status).toBe(400);
-    expect(response.headers.get('Access-Control-Allow-Origin')).toBe(PAGES);
+    expect(response.headers.get('Access-Control-Allow-Origin')).toBe(
+      APP_ORIGIN
+    );
     await errorOf(response);
     expect(attempts).toEqual([]);
   });
@@ -371,7 +402,9 @@ describe('upstream fetch', () => {
     expect(response.headers.get('Content-Type')).toBe(
       'text/html; charset=utf-8'
     );
-    expect(response.headers.get('Access-Control-Allow-Origin')).toBe(PAGES);
+    expect(response.headers.get('Access-Control-Allow-Origin')).toBe(
+      APP_ORIGIN
+    );
     expect(response.headers.get('Access-Control-Expose-Headers')).toBe(
       'X-Final-URL'
     );

@@ -12,7 +12,7 @@ export default defineConfig({
         runes: ({ filename }) =>
           filename.split(/[/\\]/).includes('node_modules') ? undefined : true
       },
-      adapter: adapter({ fallback: '404.html' }),
+      adapter: adapter({ fallback: '200.html' }),
       paths: { base: basePath }
     })
   ],
