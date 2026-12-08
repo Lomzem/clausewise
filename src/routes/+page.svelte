@@ -59,6 +59,8 @@
   import { readPercent, type Anchor } from '#lib/reader/anchor.js';
   import { warmLayout } from '#lib/reader/layouter.js';
   import Reader from '#lib/reader/reader.svelte';
+  import AccountSheet from '#lib/sync/account-sheet.svelte';
+  import { AccountController } from '#lib/sync/account.svelte.js';
 
   type Entry = 'choose' | 'text' | 'link';
   type View =
@@ -107,6 +109,7 @@
   let selectButton = $state<HTMLButtonElement | null>(null);
   let channel: LibraryChannel | undefined;
   let activeHandoff: PendingHandoff | undefined;
+  const account = new AccountController();
 
   const notifyLibrary = () => channel?.notify();
 
@@ -187,7 +190,11 @@
       );
       if (earlier.ok && earlier.value !== undefined) {
         const { id } = earlier.value.entry;
-        await fromLibrary((library) => library.alias(requested, key, id));
+        const syncWrite = account.prepareAlias(requested, key);
+        await fromLibrary((library) =>
+          library.alias(requested, key, id, syncWrite)
+        );
+        if (syncWrite !== undefined) account.flushAfterLocalWrite();
         return earlier.value;
       }
     }
@@ -243,8 +250,11 @@
       const key = requested ?? (await keyOf(source));
       if (key === undefined) return NOT_LOADED;
       requested = key;
+      const canonical = docKey(doc, key);
+      const now = Date.now();
+      const syncWrite = await account.prepareKeep(canonical, key, doc, now);
       return fromLibrary((library) =>
-        library.keep(docKey(doc, key), key, doc, Date.now())
+        library.keep(canonical, key, doc, now, syncWrite)
       );
     };
     const kept = requested === undefined ? NOT_LOADED : await keep();
@@ -252,6 +262,7 @@
     if (kept.ok) {
       cleared();
       notifyLibrary();
+      account.flushAfterLocalWrite();
       return read(kept.value.doc, kept.value);
     }
     let retrying = false;
@@ -265,6 +276,7 @@
         cleared();
         toast.dismiss(UNSAVED);
         notifyLibrary();
+        account.flushAfterLocalWrite();
         if (view.kind === 'reading') {
           checkpoint(
             again.value,
@@ -386,6 +398,7 @@
         ? activeHandoff
         : undefined;
     attempt++;
+    account.flushRemotePlace();
     const finish = () => {
       if (closing !== undefined)
         forgetClosedCheckpoint(closing.key, closing.id);
@@ -424,7 +437,10 @@
       if (written.ok) {
         if (warned && reader === attempt) toast.dismiss(UNSAVED);
         warned = false;
-        if (written.value) notifyLibrary();
+        if (written.value) {
+          notifyLibrary();
+          account.noteRemotePlace(key, place, read);
+        }
         return written.value;
       }
       if (!warned && reader === attempt) {
@@ -490,7 +506,10 @@
   };
 
   const undo = async (removed: readonly Removed[], byKeyboard: boolean) => {
-    const restored = await fromLibrary((library) => library.restore(removed));
+    const syncWrite = await account.prepareRestore(removed);
+    const restored = await fromLibrary((library) =>
+      library.restore(removed, syncWrite)
+    );
     if (!restored.ok)
       return offerRestore(
         toast.error,
@@ -499,7 +518,10 @@
         removed,
         byKeyboard
       );
-    if (restored.value > 0) notifyLibrary();
+    if (restored.value > 0) {
+      notifyLibrary();
+      account.flushAfterLocalWrite();
+    }
     await refreshList();
     if (byKeyboard) await focusHome(removed[0]?.saved.entry.key);
   };
@@ -519,9 +541,13 @@
     forgetCheckpoint();
     toast.dismiss(UNSAVED);
     view = { kind: 'form' };
-    const removed = await fromLibrary((library) => library.remove(leaving));
+    const syncWrite = account.prepareRemove();
+    const removed = await fromLibrary((library) =>
+      library.remove(leaving, syncWrite)
+    );
     if (removed.ok && removed.value.length > 0) {
       notifyLibrary();
+      account.flushAfterLocalWrite();
       offerRestore(
         toast,
         removedMessage(removed.value),
@@ -628,17 +654,29 @@
       else fileInput.value = '';
     }
     openHandoff();
+    void account.init({ onLibraryChanged: () => void refreshList() });
     channel = openLibraryChannel(() => void refreshList());
     const onVisibility = () => {
-      if (document.visibilityState === 'visible') void refreshList();
+      if (document.visibilityState === 'visible') {
+        void refreshList();
+        account.flushAfterLocalWrite();
+      } else if (document.visibilityState === 'hidden') {
+        account.flushRemotePlace();
+      }
+    };
+    const onOnline = () => {
+      account.flushAfterLocalWrite();
     };
     addEventListener('hashchange', openHandoff);
+    addEventListener('online', onOnline);
     document.addEventListener('visibilitychange', onVisibility);
     return () => {
       removeEventListener('hashchange', openHandoff);
+      removeEventListener('online', onOnline);
       document.removeEventListener('visibilitychange', onVisibility);
       channel?.close();
       channel = undefined;
+      void account.destroy();
     };
   });
 </script>
@@ -650,6 +688,7 @@
 {#if view.kind === 'form'}
   <main class="mx-auto flex min-h-svh max-w-prose flex-col gap-4 p-6">
     {#if !editingNow}
+      <AccountSheet {account} />
       <div class="flex flex-col gap-2">
         <input
           bind:this={fileInput}

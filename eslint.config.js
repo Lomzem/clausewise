@@ -12,6 +12,7 @@ import ui, {
 
 export default defineConfig(
   includeIgnoreFile(path.resolve(import.meta.dirname, '.gitignore')),
+  { ignores: ['convex/_generated/**'] },
   js.configs.recommended,
   ts.configs.recommended,
   svelte.configs.recommended,

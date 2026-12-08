@@ -19,10 +19,11 @@
     "format": "oxfmt",
     "format:check": "oxfmt --check --threads 1",
     "lint": "eslint . --max-warnings 0",
-    "check": "svelte-kit sync && bun run --parallel --no-exit-on-error check:types check:sw check:worker",
+    "check": "svelte-kit sync && bun run --parallel --no-exit-on-error check:types check:sw check:worker check:convex",
     "check:types": "svelte-check --tsconfig ./tsconfig.json --fail-on-warnings --tsgo",
     "check:sw": "node node_modules/@typescript/native/bin/tsc -p src/service-worker --noEmit",
     "check:worker": "node node_modules/@typescript/native/bin/tsc -p worker",
+    "check:convex": "node node_modules/@typescript/native/bin/tsc -p convex --noEmit",
     "test": "bun test",
     "test:e2e": "playwright test",
     "test:layout": "bun test ./src/lib/layout/layout.verify.ts && bun run layout:size && bun run layout:sample src/lib/layout/corpus/chapter-scandal-in-bohemia.txt",
@@ -38,8 +39,12 @@
     "verify:container": "bun run ci && bun run test:layout && bun run test:import && bun run test:lint-rules && bun run build && bun run test:e2e:container"
   },
   "dependencies": {
+    "@convex-dev/better-auth": "0.13.1",
+    "@convex-dev/r2": "0.11.0",
     "@mozilla/readability": "0.6.0",
+    "better-auth": "1.7.30",
     "compromise": "14.21.0",
+    "convex": "1.51.1",
     "effect": "4.2.0",
     "fflate": "0.8.3",
     "pdfjs-dist": "6.5.438"
@@ -65,6 +70,7 @@
     "@typescript/native": "npm:typescript@7.0.2",
     "bits-ui": "2.22.0",
     "cn": "0.5.2",
+    "convex-test": "0.0.76",
     "eslint": "10.16.0",
     "eslint-plugin-svelte": "3.24.1",
     "fast-check": "4.11.0",

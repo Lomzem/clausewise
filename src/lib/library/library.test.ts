@@ -1,10 +1,14 @@
 import { afterEach, describe, expect, test } from 'bun:test';
 import type { Doc } from '#lib/document.js';
+import type { OutboxOp, SyncEntryMeta } from '#lib/sync/types.js';
 import type { DocKey } from './key';
 import {
+  applyCloudChanges,
   byRecent,
   keep,
   list,
+  readLocalSnapshot,
+  readSyncState,
   remove,
   restore,
   run,
@@ -36,6 +40,7 @@ class FakeLibraryDB {
   readonly stores = new Map<string, Map<string, unknown>>();
   readonly keyPaths = new Map<string, string | undefined>();
   readonly transactions: TxRecord[] = [];
+  version = 0;
   rejectOptions = false;
   blockNextOpen = false;
   lateClosed = false;
@@ -46,11 +51,42 @@ class FakeLibraryDB {
     this.stores.clear();
     this.keyPaths.clear();
     this.transactions.length = 0;
+    this.version = 0;
     this.rejectOptions = false;
     this.blockNextOpen = false;
     this.lateClosed = false;
     this.releaseLateOpen = undefined;
     this.closeActive();
+  }
+
+  seedV1(data: {
+    readonly entries?: readonly Entry[];
+    readonly docs?: ReadonlyArray<readonly [DocKey, Doc]>;
+    readonly places?: ReadonlyArray<
+      readonly [DocKey, { readonly index: number; readonly offset: number }]
+    >;
+    readonly aliases?: ReadonlyArray<{
+      readonly from: DocKey;
+      readonly key: DocKey;
+    }>;
+  }) {
+    this.version = 1;
+    const entries = new Map<string, unknown>();
+    for (const item of data.entries ?? []) entries.set(item.key, item);
+    const docs = new Map<string, unknown>();
+    for (const [k, d] of data.docs ?? []) docs.set(k, d);
+    const places = new Map<string, unknown>();
+    for (const [k, p] of data.places ?? []) places.set(k, p);
+    const aliases = new Map<string, unknown>();
+    for (const item of data.aliases ?? []) aliases.set(item.from, item);
+    this.stores.set('entries', entries);
+    this.keyPaths.set('entries', 'key');
+    this.stores.set('docs', docs);
+    this.keyPaths.set('docs', undefined);
+    this.stores.set('places', places);
+    this.keyPaths.set('places', undefined);
+    this.stores.set('aliases', aliases);
+    this.keyPaths.set('aliases', 'from');
   }
 
   closeActive() {
@@ -61,7 +97,7 @@ class FakeLibraryDB {
 
   install() {
     const factory = {
-      open: () => {
+      open: (_name: string, requestedVersion = 1) => {
         const request: Record<string, unknown> = {
           result: undefined,
           error: null,
@@ -92,7 +128,8 @@ class FakeLibraryDB {
           const db = new FakeDatabase(this);
           this.activeDb = db;
           request.result = db;
-          if (this.stores.size === 0) {
+          if (this.version < requestedVersion) {
+            this.version = requestedVersion;
             const onupgradeneeded = request.onupgradeneeded as
               | ((event: Event) => void)
               | null;
@@ -124,7 +161,20 @@ class FakeDatabase {
     private readonly onCloseHook?: () => void
   ) {}
 
+  get objectStoreNames() {
+    const stores = this.backing.stores;
+    return {
+      contains: (name: string) => stores.has(name)
+    };
+  }
+
   createObjectStore(name: string, options?: IDBObjectStoreParameters) {
+    if (this.backing.stores.has(name)) {
+      throw new DOMException(
+        `Store ${name} already exists.`,
+        'ConstraintError'
+      );
+    }
     const map = new Map<string, unknown>();
     this.backing.stores.set(name, map);
     this.backing.keyPaths.set(
@@ -238,6 +288,20 @@ class FakeTransaction {
                 (value as Record<string, unknown>)[indexName] === target
               ) {
                 matched.push(k);
+              }
+            }
+            return matched;
+          }),
+        getAll: (target: string) =>
+          schedule(() => {
+            const matched: unknown[] = [];
+            for (const value of map.values()) {
+              if (
+                typeof value === 'object' &&
+                value !== null &&
+                (value as Record<string, unknown>)[indexName] === target
+              ) {
+                matched.push(structuredClone(value));
               }
             }
             return matched;
@@ -438,5 +502,294 @@ describe('IndexedDB robustness', () => {
     await run(keep(k4, k4, sampleDoc('Four'), 4));
     await new Promise((resolve) => setTimeout(resolve, 0));
     expect(calls).toBe(3);
+  });
+
+  test('v1 to v2 upgrade preserves all existing v1 records and adds sync stores', async () => {
+    const key = 'text:v1-item' as DocKey;
+    const aliasFrom = 'link:https://example.com/old' as DocKey;
+    const v1Entry: Entry = {
+      key,
+      id: 'local-v1-id',
+      title: 'Legacy note',
+      kind: 'text',
+      added: 10,
+      opened: 25,
+      read: 0.4
+    };
+    const v1Doc = sampleDoc('Legacy note');
+    fake.seedV1({
+      entries: [v1Entry],
+      docs: [[key, v1Doc]],
+      places: [[key, { index: 0, offset: 5 }]],
+      aliases: [{ from: aliasFrom, key }]
+    });
+    fake.install();
+
+    const snapshot = await run(readLocalSnapshot);
+    expect(snapshot.ok).toBe(true);
+    if (!snapshot.ok) return;
+    expect(snapshot.value.entries).toEqual([v1Entry]);
+    expect(snapshot.value.docs.get(key)).toEqual(v1Doc);
+    expect(snapshot.value.places.get(key)).toEqual({ index: 0, offset: 5 });
+    expect(snapshot.value.aliases.get(aliasFrom)).toBe(key);
+    expect(fake.stores.has('syncMeta')).toBe(true);
+    expect(fake.stores.has('outbox')).toBe(true);
+    expect(fake.version).toBe(2);
+  });
+
+  test('keep writes outbox and syncMeta atomically, and applyCloudChanges preserves existing local Entry.id', async () => {
+    fake.install();
+    const key = 'text:atomic-1' as DocKey;
+    const op: OutboxOp = {
+      opId: 'op-1',
+      userId: 'user-a',
+      seq: 1,
+      createdAt: 100,
+      payload: {
+        kind: 'upsertEntry',
+        key,
+        generation: 'gen-1',
+        docHash: 'a'.repeat(64),
+        title: 'Atomic',
+        entryKind: 'text',
+        added: 100,
+        opened: 100
+      }
+    };
+    const meta: SyncEntryMeta = {
+      id: `user-a\u0000${key}`,
+      userId: 'user-a',
+      key,
+      generation: 'gen-1',
+      docHash: 'a'.repeat(64),
+      entryRevision: 0,
+      placeRevision: 0
+    };
+
+    const saved = await run(
+      keep(key, key, sampleDoc('Atomic'), 100, () => ({
+        outbox: [op],
+        meta: [meta]
+      }))
+    );
+    expect(saved.ok).toBe(true);
+    if (!saved.ok) return;
+    const originalLocalId = saved.value.entry.id;
+
+    const syncState = await run(readSyncState('user-a'));
+    expect(syncState.ok).toBe(true);
+    if (!syncState.ok) return;
+    expect(syncState.value.outbox).toEqual([op]);
+    expect(syncState.value.meta.get(key)).toEqual(meta);
+
+    const applied = await run(
+      applyCloudChanges({
+        entries: [
+          {
+            entry: {
+              ...saved.value.entry,
+              id: 'different-cloud-id',
+              opened: 500
+            }
+          }
+        ],
+        places: [{ key, anchor: { index: 0, offset: 4 }, read: 0.5 }],
+        removeKeys: [],
+        aliases: [],
+        removeAliases: [],
+        metaUpdates: [{ ...meta, entryRevision: 1, placeRevision: 1 }]
+      })
+    );
+    expect(applied).toEqual({
+      ok: true,
+      value: { status: 'applied', changed: true }
+    });
+
+    const listed = await run(list);
+    expect(listed.ok).toBe(true);
+    if (!listed.ok) return;
+    expect(listed.value[0]?.id).toBe(originalLocalId);
+    expect(listed.value[0]?.opened).toBe(500);
+    expect(listed.value[0]?.read).toBe(0.5);
+
+    const placeWriteStillWorks = await run(
+      savePlace(key, originalLocalId, { index: 0, offset: 6 }, 0.75)
+    );
+    expect(placeWriteStillWorks).toEqual({ ok: true, value: true });
+  });
+
+  test('remove with cancelOutboxKeys atomically removes pending ops for deleted keys without affecting other keys', async () => {
+    fake.install();
+    const kDeleted = 'text:cancel-me' as DocKey;
+    const kKept = 'text:keep-me' as DocKey;
+
+    const savedDeleted = await run(
+      keep(kDeleted, kDeleted, sampleDoc('Delete Me'), 10, () => ({
+        outbox: [
+          {
+            opId: 'op-del-entry',
+            userId: 'u1',
+            seq: 1,
+            createdAt: 10,
+            payload: {
+              kind: 'upsertEntry',
+              key: kDeleted,
+              generation: 'g-del',
+              docHash: 'a'.repeat(64),
+              title: 'Delete Me',
+              entryKind: 'text',
+              added: 10,
+              opened: 10
+            }
+          },
+          {
+            opId: 'op-del-alias',
+            userId: 'u1',
+            seq: 2,
+            createdAt: 10,
+            payload: {
+              kind: 'upsertAlias',
+              from: 'link:https://example.com/del' as DocKey,
+              key: kDeleted,
+              generation: 'g-del'
+            }
+          }
+        ],
+        meta: [
+          {
+            id: `u1\u0000${kDeleted}`,
+            userId: 'u1',
+            key: kDeleted,
+            generation: 'g-del',
+            docHash: 'a'.repeat(64),
+            entryRevision: 0,
+            placeRevision: 0
+          }
+        ]
+      }))
+    );
+    expect(savedDeleted.ok).toBe(true);
+    if (!savedDeleted.ok) return;
+
+    const savedKept = await run(
+      keep(kKept, kKept, sampleDoc('Keep Me'), 20, () => ({
+        outbox: [
+          {
+            opId: 'op-kept-entry',
+            userId: 'u1',
+            seq: 3,
+            createdAt: 20,
+            payload: {
+              kind: 'upsertEntry',
+              key: kKept,
+              generation: 'g-kept',
+              docHash: 'b'.repeat(64),
+              title: 'Keep Me',
+              entryKind: 'text',
+              added: 20,
+              opened: 20
+            }
+          }
+        ],
+        meta: [
+          {
+            id: `u1\u0000${kKept}`,
+            userId: 'u1',
+            key: kKept,
+            generation: 'g-kept',
+            docHash: 'b'.repeat(64),
+            entryRevision: 0,
+            placeRevision: 0
+          }
+        ]
+      }))
+    );
+    expect(savedKept.ok).toBe(true);
+
+    const removed = await run(
+      remove([{ key: kDeleted, id: savedDeleted.value.entry.id }], () => ({
+        cancelOutboxKeys: { userId: 'u1', keys: [kDeleted] },
+        deleteMetaIds: [`u1\u0000${kDeleted}`]
+      }))
+    );
+    expect(removed.ok).toBe(true);
+
+    const syncState = await run(readSyncState('u1'));
+    expect(syncState.ok).toBe(true);
+    if (!syncState.ok) return;
+    expect(syncState.value.outbox.map((op) => op.opId)).toEqual([
+      'op-kept-entry'
+    ]);
+    expect(syncState.value.meta.has(kDeleted)).toBe(false);
+    expect(syncState.value.meta.has(kKept)).toBe(true);
+  });
+
+  test('applyCloudChanges aborts with stale when local state changed since the plan guard snapshot', async () => {
+    fake.install();
+    const key = 'text:guarded-1' as DocKey;
+    const saved = await run(keep(key, key, sampleDoc('Guarded'), 10));
+    expect(saved.ok).toBe(true);
+    if (!saved.ok) return;
+
+    await run(
+      savePlace(key, saved.value.entry.id, { index: 0, offset: 2 }, 0.2)
+    );
+
+    // Capture guard snapshot at offset 2, then mutate locally to offset 9 before cloud pull commits.
+    await run(
+      savePlace(key, saved.value.entry.id, { index: 0, offset: 9 }, 0.9)
+    );
+
+    const staleOutcome = await run(
+      applyCloudChanges({
+        entries: [],
+        places: [{ key, anchor: { index: 0, offset: 4 }, read: 0.4 }],
+        removeKeys: [],
+        aliases: [],
+        removeAliases: [],
+        metaUpdates: [
+          {
+            id: `u1\u0000${key}`,
+            userId: 'u1',
+            key,
+            generation: 'g1',
+            docHash: 'c'.repeat(64),
+            entryRevision: 1,
+            placeRevision: 2
+          }
+        ],
+        guard: {
+          userId: 'u1',
+          knownOutboxOpIds: [],
+          records: [
+            {
+              key,
+              entry: {
+                id: saved.value.entry.id,
+                title: saved.value.entry.title,
+                added: saved.value.entry.added,
+                opened: saved.value.entry.opened,
+                read: 0.2
+              },
+              place: { index: 0, offset: 2 }
+            }
+          ],
+          aliases: []
+        }
+      })
+    );
+
+    expect(staleOutcome).toEqual({ ok: true, value: { status: 'stale' } });
+
+    const snap = await run(readLocalSnapshot);
+    expect(snap.ok).toBe(true);
+    if (!snap.ok) return;
+    expect(snap.value.places.get(key)).toEqual({ index: 0, offset: 9 });
+    expect(snap.value.entries[0]?.read).toBe(0.9);
+
+    const syncState = await run(readSyncState('u1'));
+    expect(syncState.ok).toBe(true);
+    if (!syncState.ok) return;
+    expect(syncState.value.meta.has(key)).toBe(false);
   });
 });
