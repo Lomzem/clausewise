@@ -2130,4 +2130,84 @@ describe('SyncSession end-to-end offline behavior', () => {
 
     await session.stop();
   });
+
+  test('flushRemotePlace does not clear pull error or emit synced while pendingSnapshot is unresolved', async () => {
+    const keyA = 'text:place-a' as DocKey;
+    const keyB = 'text:pull-b' as DocKey;
+    const docA = makeDoc('Doc A', 'Already synced locally.');
+    const docB = makeDoc(
+      'Doc B',
+      'Arrives from cloud and fails first download.'
+    );
+    const envB = await encodeDocEnvelope(docB);
+
+    const store = new InMemoryLocalStore();
+    store.entries.set(keyA, {
+      key: keyA,
+      id: 'id-place-a',
+      title: 'Doc A',
+      kind: 'text',
+      added: 1,
+      opened: 10
+    });
+    store.docs.set(keyA, docA);
+
+    const transport = new FakeCloudTransport();
+    const statuses: string[] = [];
+    let pullErrorSeen: (() => void) | undefined;
+    const waitPullError = new Promise<void>((resolve) => {
+      pullErrorSeen = resolve;
+    });
+    const session = new SyncSession({
+      userId: 'u1',
+      deviceId: 'd1',
+      transport,
+      store,
+      onStatusChange: (status) => statuses.push(status),
+      onError: () => pullErrorSeen?.()
+    });
+
+    await session.start();
+    expect(statuses.at(-1)).toBe('synced');
+
+    // Push a second cloud entry whose blob download fails on first snapshot pull
+    transport.r2Objects.set(
+      `deployments/test/users/u1/v1/${envB.hash}.json.gz`,
+      envB.gzipped
+    );
+    transport.readyDocs.add(envB.hash);
+    transport.entries.set(keyB, {
+      key: keyB,
+      generation: 'gen-b',
+      docHash: envB.hash,
+      title: 'Doc B',
+      kind: 'text',
+      added: 2,
+      opened: 20,
+      revision: 1,
+      lastOpId: 'op-b-1'
+    });
+    transport.failNextDownloadBlob = true;
+    transport.emitSnapshot();
+    await waitPullError;
+
+    // A successful remote place flush must NOT clear the unresolved pull error
+    const beforePlaceFlush = statuses.length;
+    session.noteRemotePlace(keyA, { index: 0, offset: 5 }, 0.4);
+    await session.flushRemotePlace();
+    const afterPlaceFlush = statuses.slice(beforePlaceFlush);
+    expect(transport.upsertPlaceCalls).toBe(1);
+    expect(afterPlaceFlush.at(-1)).toBe('error');
+    expect(afterPlaceFlush).not.toContain('synced');
+    expect(store.entries.has(keyB)).toBe(false);
+
+    // Reconciling the pending snapshot resolves the error and reaches 'synced'
+    const beforeRecover = statuses.length;
+    await session.triggerFlush();
+    const afterRecover = statuses.slice(beforeRecover);
+    expect(store.entries.has(keyB)).toBe(true);
+    expect(afterRecover.at(-1)).toBe('synced');
+
+    await session.stop();
+  });
 });

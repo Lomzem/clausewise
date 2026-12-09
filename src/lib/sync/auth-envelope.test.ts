@@ -23,6 +23,7 @@ import {
   MAX_UNCOMPRESSED_DOC_BYTES
 } from './envelope';
 import { createSafeStorage, getOrCreateDeviceId } from './storage';
+import { AccountNotAllowedError } from './types';
 
 const makeDoc = (title = 'Sample', sectionTitle?: string): Doc => ({
   title,
@@ -1811,6 +1812,239 @@ describe('auth URL helpers and ?ott= redemption serialization', () => {
     );
     expect(service.snapshot.syncStatus).toBe('offline');
     expect(service.snapshot.error).toContain('too large to sync');
+
+    await service.destroy();
+  });
+
+  test('AccountNotAllowedError reports sync error instead of offline while connectivity errors stay offline', async () => {
+    const config = parseCloudConfig(
+      'https://successful-peacock-805.convex.cloud',
+      'https://successful-peacock-805.convex.site'
+    );
+    const storage = createSafeStorage(() => undefined);
+    storage.setItem(
+      'clausewise_cookie',
+      JSON.stringify({
+        'better-auth.session_token': {
+          value: 'tok-denied',
+          expires: new Date(Date.now() + 60_000).toISOString()
+        }
+      })
+    );
+    writeStoredAccountHint(storage, {
+      userId: 'u-denied',
+      email: 'denied@example.com',
+      name: 'Denied Reader'
+    });
+
+    const fakeAuth = {
+      crossDomain: { oneTimeToken: { verify: async () => ({ data: null }) } },
+      getSession: async () => ({
+        data: {
+          user: {
+            id: 'u-denied',
+            email: 'denied@example.com',
+            name: 'Denied Reader'
+          }
+        }
+      }),
+      updateSession: () => {},
+      convex: { token: async () => ({ data: { token: 'jwt-denied' } }) },
+      signOut: async () => {},
+      signIn: { social: async () => ({}) }
+    } as unknown as ClausewiseAuthClient;
+
+    let failureMode: 'denied' | 'network' = 'denied';
+    const service = new AccountService(config, {
+      storage,
+      locationHref: () => 'https://clausewise.lomzem.dev/',
+      locationOrigin: () => 'https://clausewise.lomzem.dev',
+      createAuthClient: () => fakeAuth,
+      connectTransport: async () => {
+        if (failureMode === 'denied') throw new AccountNotAllowedError();
+        throw new TypeError('Failed to fetch');
+      }
+    });
+
+    await service.init({ onLibraryChanged: () => {} });
+    expect(service.snapshot.status).toBe('signed-in');
+    expect(service.snapshot.syncStatus).toBe('error');
+    expect(service.snapshot.error).toBe('Account is not allowed.');
+    expect(service.snapshot.user?.email).toBe('denied@example.com');
+
+    failureMode = 'network';
+    await service.init({ onLibraryChanged: () => {} });
+    expect(service.snapshot.status).toBe('signed-in');
+    expect(service.snapshot.syncStatus).toBe('offline');
+    expect(service.snapshot.error).toBeUndefined();
+
+    await service.destroy();
+  });
+
+  test('retrySync during active ?ott= redemption does not abort redemption or lose the new account', async () => {
+    const config = parseCloudConfig(
+      'https://successful-peacock-805.convex.cloud',
+      'https://successful-peacock-805.convex.site'
+    );
+    const makeStore = () => ({
+      readLocalSnapshot: async () => ({
+        entries: [],
+        docs: new Map(),
+        places: new Map(),
+        aliases: new Map()
+      }),
+      readSyncState: async () => ({ meta: new Map(), outbox: [] }),
+      writeSyncRecords: async () => true,
+      ackOutbox: async () => true,
+      applyCloudChanges: async () => ({
+        status: 'applied' as const,
+        changed: false
+      })
+    });
+    const makeTransport = (user: {
+      readonly userId: string;
+      readonly email: string;
+      readonly name: string;
+    }) => ({
+      viewer: user,
+      transport: {
+        fetchSnapshot: async () => ({
+          entries: [],
+          places: [],
+          aliases: [],
+          readyDocs: []
+        }),
+        subscribeSnapshot: () => () => {},
+        prepareUpload: async () => ({ status: 'present' as const, r2Key: 'k' }),
+        uploadBlob: async () => {},
+        finishUpload: async () => ({ status: 'ready' as const, r2Key: 'k' }),
+        getDownloadUrl: async () => ({
+          url: 'https://r2.test/x',
+          jsonBytes: 1,
+          gzipBytes: 1
+        }),
+        downloadBlob: async () => new Uint8Array(),
+        upsertEntry: async () => {
+          throw new Error('unused');
+        },
+        removeEntries: async () => [],
+        restoreEntries: async () => [],
+        upsertPlace: async () => {
+          throw new Error('unused');
+        },
+        upsertAlias: async () => {
+          throw new Error('unused');
+        },
+        close: async () => {}
+      }
+    });
+
+    const storage = createSafeStorage(() => undefined);
+    storage.setItem(
+      'clausewise_cookie',
+      JSON.stringify({
+        'better-auth.session_token': {
+          value: 'old-session-token',
+          expires: new Date(Date.now() + 60_000).toISOString()
+        }
+      })
+    );
+    writeStoredAccountHint(storage, {
+      userId: 'u-old',
+      email: 'old@example.com',
+      name: 'Old Reader'
+    });
+
+    let currentHref = 'https://clausewise.lomzem.dev/?ott=fresh-ott-1';
+    let verifyCalls = 0;
+    let verifySignal: AbortSignal | undefined;
+    let verifyStarted: (() => void) | undefined;
+    const waitVerifyStarted = new Promise<void>((resolve) => {
+      verifyStarted = resolve;
+    });
+    let releaseVerify: (() => void) | undefined;
+    let redeemedNewAccount = false;
+    let connectCalls = 0;
+    let failFirstConnect = true;
+
+    const fakeAuth = {
+      crossDomain: {
+        oneTimeToken: {
+          verify: async ({
+            fetchOptions
+          }: {
+            token: string;
+            fetchOptions?: { signal?: AbortSignal };
+          }) => {
+            verifyCalls += 1;
+            verifySignal = fetchOptions?.signal;
+            verifyStarted?.();
+            await new Promise<void>((resolve) => {
+              releaseVerify = resolve;
+            });
+            if (verifySignal?.aborted) {
+              throw new DOMException('Aborted', 'AbortError');
+            }
+            redeemedNewAccount = true;
+            return { data: { session: { token: 'new-session-token' } } };
+          }
+        }
+      },
+      getSession: async () => ({
+        data: {
+          user: redeemedNewAccount
+            ? { id: 'u-new', email: 'new@example.com', name: 'New Reader' }
+            : { id: 'u-old', email: 'old@example.com', name: 'Old Reader' }
+        }
+      }),
+      updateSession: () => {},
+      convex: { token: async () => ({ data: { token: 'jwt-new' } }) },
+      signOut: async () => {},
+      signIn: { social: async () => ({}) }
+    } as unknown as ClausewiseAuthClient;
+
+    const service = new AccountService(config, {
+      storage,
+      locationHref: () => currentHref,
+      locationOrigin: () => 'https://clausewise.lomzem.dev',
+      replaceUrl: (url) => {
+        currentHref = url;
+      },
+      isOnline: () => true,
+      createAuthClient: () => fakeAuth,
+      store: makeStore(),
+      connectTransport: async () => {
+        connectCalls += 1;
+        if (failFirstConnect) {
+          failFirstConnect = false;
+          throw new TypeError('Transient network hiccup');
+        }
+        return makeTransport({
+          userId: 'u-new',
+          email: 'new@example.com',
+          name: 'New Reader'
+        });
+      }
+    });
+
+    const initPromise = service.init({ onLibraryChanged: () => {} });
+    await waitVerifyStarted;
+    expect(currentHref).toBe('https://clausewise.lomzem.dev/');
+    expect(service.snapshot.status).toBe('signed-in');
+
+    // Automatic retry during active ?ott= redemption must defer instead of aborting
+    await service.retrySync();
+    expect(verifySignal?.aborted).toBe(false);
+    expect(verifyCalls).toBe(1);
+
+    releaseVerify?.();
+    await initPromise;
+
+    expect(verifyCalls).toBe(1);
+    expect(connectCalls).toBe(2);
+    expect(service.snapshot.status).toBe('signed-in');
+    expect(service.snapshot.syncStatus).toBe('synced');
+    expect(service.snapshot.user?.email).toBe('new@example.com');
 
     await service.destroy();
   });

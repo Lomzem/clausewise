@@ -162,6 +162,8 @@
   let channel: LibraryChannel | undefined;
   let activeHandoff: PendingHandoff | undefined;
   let latestRead: { readonly key: DocKey; readonly read: number } | undefined;
+  let pendingRestore: Promise<void> | undefined;
+  let removeEpoch = 0;
   const account = new AccountController();
 
   const notifyLibrary = () => channel?.notify();
@@ -600,28 +602,38 @@
     const { entries, addedIds } = optimisticRestore(listed, removed);
     listed = entries;
     saveLibraryIndex(listed);
-    const syncWrite = await account.prepareRestore(removed);
-    const restored = await fromLibrary((library) =>
-      library.restore(removed, syncWrite)
-    );
-    if (!restored.ok) {
-      listed = optimisticRemove(listed, addedIds);
-      saveLibraryIndex(listed);
-      void refreshList();
-      return offerRestore(
-        toast.error,
-        UNRESTORABLE,
-        'Retry',
-        removed,
-        byKeyboard
+    const previousRestore = pendingRestore;
+    const startedRemoveEpoch = removeEpoch;
+    let finishRestore!: () => void;
+    const currentRestore = new Promise<void>((resolve) => {
+      finishRestore = resolve;
+    });
+    pendingRestore = currentRestore;
+    try {
+      await previousRestore;
+      const syncWrite = await account.prepareRestore(removed);
+      const restored = await fromLibrary((library) =>
+        library.restore(removed, syncWrite)
       );
+      if (!restored.ok) {
+        listed = optimisticRemove(listed, addedIds);
+        saveLibraryIndex(listed);
+        if (removeEpoch === startedRemoveEpoch) void refreshList();
+        offerRestore(toast.error, UNRESTORABLE, 'Retry', removed, byKeyboard);
+        return;
+      }
+      if (restored.value > 0) {
+        notifyLibrary();
+        account.flushAfterLocalWrite();
+      }
+      if (removeEpoch === startedRemoveEpoch) {
+        await refreshList();
+        if (byKeyboard) await focusHome(removed[0]?.saved.entry.key);
+      }
+    } finally {
+      finishRestore();
+      if (pendingRestore === currentRestore) pendingRestore = undefined;
     }
-    if (restored.value > 0) {
-      notifyLibrary();
-      account.flushAfterLocalWrite();
-    }
-    await refreshList();
-    if (byKeyboard) await focusHome(removed[0]?.saved.entry.key);
   };
 
   const removedMessage = (removed: readonly Removed[]) =>
@@ -630,6 +642,8 @@
       : `Removed ${String(removed.length)}`;
 
   const remove = async (leaving: readonly Listing[], byKeyboard: boolean) => {
+    removeEpoch += 1;
+    const waitForRestore = pendingRestore;
     const ids = new Set(leaving.map(({ id }) => id));
     listed = optimisticRemove(listed, ids);
     saveLibraryIndex(listed);
@@ -640,6 +654,7 @@
     forgetCheckpoint();
     toast.dismiss(UNSAVED);
     view = { kind: 'form' };
+    if (waitForRestore !== undefined) await waitForRestore;
     const syncWrite = account.prepareRemove();
     const removed = await fromLibrary((library) =>
       library.remove(leaving, syncWrite)

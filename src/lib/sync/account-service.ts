@@ -27,7 +27,11 @@ import {
   getOrCreateDeviceId,
   type SafeStorage
 } from './storage';
-import type { SyncTransport, SyncUser } from './types';
+import {
+  AccountNotAllowedError,
+  type SyncTransport,
+  type SyncUser
+} from './types';
 
 export type AccountStatus = 'disabled' | 'loading' | 'signed-out' | 'signed-in';
 
@@ -131,6 +135,8 @@ export class AccountService {
     | ((token: string, signal?: AbortSignal) => Promise<boolean>)
     | undefined;
   private initAbortController: AbortController | undefined;
+  private redeemingOtt = false;
+  private pendingRetryAfterInit = false;
   private session: SyncSession | undefined;
   private offline = false;
   private sizeWarning: string | undefined;
@@ -249,6 +255,8 @@ export class AccountService {
   private abortInit(): void {
     this.initAbortController?.abort();
     this.initAbortController = undefined;
+    this.redeemingOtt = false;
+    this.pendingRetryAfterInit = false;
   }
 
   private clearAuthClient(): void {
@@ -331,6 +339,8 @@ export class AccountService {
     const abortController = new AbortController();
     this.initAbortController = abortController;
     const { signal } = abortController;
+    this.redeemingOtt = extracted.token !== null;
+    this.pendingRetryAfterInit = false;
 
     const cachedUser = hasCookie
       ? (this.state.user ?? readStoredAccountHint(this.storage))
@@ -342,12 +352,12 @@ export class AccountService {
       error: this.sizeWarning
     });
 
-    if (previousSession !== undefined) {
-      await previousSession.stop();
-      if (epoch !== this.sessionEpoch) return;
-    }
-
     try {
+      if (previousSession !== undefined) {
+        await previousSession.stop();
+        if (epoch !== this.sessionEpoch) return;
+      }
+
       const authClient = this.getAuthClient(epoch);
       if (authClient === undefined) return;
 
@@ -492,8 +502,17 @@ export class AccountService {
         error: this.sizeWarning
       });
       await syncSession.start();
-    } catch {
+    } catch (error) {
       if (epoch !== this.sessionEpoch || signal.aborted) return;
+      if (error instanceof AccountNotAllowedError) {
+        this.setState({
+          status: 'signed-in',
+          syncStatus: 'error',
+          user: this.state.user ?? readStoredAccountHint(this.storage),
+          error: error.message
+        });
+        return;
+      }
       if (hasStoredAuthCookie(this.storage)) {
         this.setState({
           status: 'signed-in',
@@ -513,6 +532,20 @@ export class AccountService {
     } finally {
       if (this.initAbortController === abortController) {
         this.initAbortController = undefined;
+      }
+      if (epoch === this.sessionEpoch) {
+        this.redeemingOtt = false;
+        const shouldDeferredRetry =
+          this.pendingRetryAfterInit &&
+          this.session === undefined &&
+          this.state.status === 'signed-in' &&
+          this.state.syncStatus !== 'error' &&
+          !this.offline &&
+          this.onLibraryChanged !== undefined;
+        this.pendingRetryAfterInit = false;
+        if (shouldDeferredRetry) {
+          await this.retrySync();
+        }
       }
     }
   }
@@ -541,6 +574,10 @@ export class AccountService {
     if (this.session !== undefined) {
       this.setState({ syncStatus: 'syncing', error: this.sizeWarning });
       await this.session.triggerFlush({ forceSnapshot: true });
+      return;
+    }
+    if (this.redeemingOtt) {
+      this.pendingRetryAfterInit = true;
       return;
     }
     if (this.onLibraryChanged !== undefined) {

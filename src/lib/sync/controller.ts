@@ -718,7 +718,8 @@ export class SyncSession {
         flush.ok &&
         flush.syncedRemote &&
         this.hasReconciled &&
-        !this.subscriptionErrored
+        !this.subscriptionErrored &&
+        this.pendingSnapshot === undefined
       ) {
         this.workErrored = false;
       }

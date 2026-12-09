@@ -41,6 +41,15 @@
   const viewError = $derived(
     closingAfterSignOut ? latchedError : account.error
   );
+  const syncStatusLabel = $derived(
+    viewSyncStatus === 'synced'
+      ? 'Synced'
+      : viewSyncStatus === 'offline'
+        ? 'Offline'
+        : viewSyncStatus === 'error'
+          ? ''
+          : 'Syncing…'
+  );
 
   $effect(() => {
     if (account.status !== 'signed-in') {
@@ -154,50 +163,49 @@
               <p class="text-muted-foreground">{viewUser.email}</p>
             </div>
           {/if}
-          {#if viewSyncStatus === 'error' && viewError !== undefined}
-            <div class="flex items-start justify-between gap-2">
-              <div class="flex items-start gap-2 text-destructive">
+          <div
+            class={viewSyncStatus === 'error' && viewError !== undefined
+              ? 'flex items-start justify-between gap-2'
+              : 'flex items-center justify-between gap-2'}
+          >
+            <div
+              class={viewSyncStatus === 'error' && viewError !== undefined
+                ? 'flex items-start gap-2 text-destructive'
+                : 'flex items-center gap-2 text-muted-foreground'}
+            >
+              {#if viewSyncStatus === 'error' && viewError !== undefined}
                 <CloudExclamationPointIcon class="mt-0.5 size-4 shrink-0" />
                 <p role="alert">{viewError}</p>
-              </div>
+              {:else if viewSyncStatus === 'error'}
+                <CloudExclamationPointIcon
+                  class="size-4 shrink-0 text-destructive"
+                />
+                <span role="alert" class="text-destructive">Sync paused</span>
+              {:else if viewSyncStatus === 'synced'}
+                <CloudCheckIcon class="size-4 shrink-0" />
+              {:else if viewSyncStatus === 'offline'}
+                <CloudOffIcon class="size-4 shrink-0" />
+              {:else}
+                <RefreshCwIcon
+                  class="size-4 shrink-0 motion-safe:animate-spin"
+                />
+              {/if}
+              <span
+                role="status"
+                class={viewSyncStatus === 'error' ? 'sr-only' : undefined}
+                >{syncStatusLabel}</span
+              >
+            </div>
+            {#if viewSyncStatus === 'offline' || viewSyncStatus === 'error'}
               <Button
                 variant="outline"
                 size="lg"
                 onclick={() => void account.retrySync()}>Retry</Button
               >
-            </div>
-          {:else}
-            <div class="flex items-center justify-between gap-2">
-              <div class="flex items-center gap-2 text-muted-foreground">
-                {#if viewSyncStatus === 'synced'}
-                  <CloudCheckIcon class="size-4 shrink-0" />
-                  <span>Synced</span>
-                {:else if viewSyncStatus === 'offline'}
-                  <CloudOffIcon class="size-4 shrink-0" />
-                  <span>Offline</span>
-                {:else if viewSyncStatus === 'error'}
-                  <CloudExclamationPointIcon
-                    class="size-4 shrink-0 text-destructive"
-                  />
-                  <span class="text-destructive">Sync paused</span>
-                {:else}
-                  <RefreshCwIcon
-                    class="size-4 shrink-0 motion-safe:animate-spin"
-                  />
-                  <span>Syncing…</span>
-                {/if}
-              </div>
-              {#if viewSyncStatus === 'offline' || viewSyncStatus === 'error'}
-                <Button
-                  variant="outline"
-                  size="lg"
-                  onclick={() => void account.retrySync()}>Retry</Button
-                >
-              {/if}
-            </div>
-            {#if viewError !== undefined}
-              <p role="alert" class="text-destructive">{viewError}</p>
             {/if}
+          </div>
+          {#if viewSyncStatus !== 'error' && viewError !== undefined}
+            <p role="alert" class="text-destructive">{viewError}</p>
           {/if}
         </div>
         <Dialog.Footer>
