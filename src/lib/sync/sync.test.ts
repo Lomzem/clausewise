@@ -37,6 +37,7 @@ class InMemoryLocalStore implements LocalSyncStore {
   aliases = new Map<DocKey, DocKey>();
   meta = new Map<string, SyncEntryMeta>();
   outbox = new Map<string, OutboxOp>();
+  failNextAckOutbox = false;
 
   async readLocalSnapshot(): Promise<LocalLibrarySnapshot> {
     return {
@@ -101,6 +102,10 @@ class InMemoryLocalStore implements LocalSyncStore {
     metaUpdates: readonly SyncEntryMeta[] = [],
     deleteMetaIds: readonly string[] = []
   ): Promise<boolean> {
+    if (this.failNextAckOutbox) {
+      this.failNextAckOutbox = false;
+      return false;
+    }
     for (const id of opIds) this.outbox.delete(id);
     for (const id of deleteMetaIds) this.meta.delete(id);
     for (const m of metaUpdates) this.meta.set(m.id, m);
@@ -171,14 +176,27 @@ class InMemoryLocalStore implements LocalSyncStore {
       const existing = this.entries.get(entry.key);
       const place = placesByKey.get(entry.key);
       if (place !== undefined) handledPlaces.add(entry.key);
+      const replacingDoc = doc !== undefined && existing !== undefined;
+      const nextId = replacingDoc
+        ? entry.id !== existing.id
+          ? entry.id
+          : crypto.randomUUID()
+        : (existing?.id ?? entry.id);
+      const { read: entryRead, ...entryWithoutRead } = entry;
+      const nextRead =
+        place !== undefined ? place.read : replacingDoc ? undefined : entryRead;
       this.aliases.delete(entry.key);
       this.entries.set(entry.key, {
-        ...entry,
-        id: existing?.id ?? entry.id,
-        ...(place !== undefined ? { read: place.read } : {})
+        ...entryWithoutRead,
+        id: nextId,
+        ...(nextRead !== undefined ? { read: nextRead } : {})
       });
       if (doc !== undefined) this.docs.set(entry.key, doc);
-      if (place !== undefined) this.places.set(entry.key, place.anchor);
+      if (place !== undefined) {
+        this.places.set(entry.key, place.anchor);
+      } else if (replacingDoc) {
+        this.places.delete(entry.key);
+      }
       changed = true;
     }
     for (const { key, anchor, read } of changes.places) {
@@ -209,11 +227,13 @@ class FakeCloudTransport implements SyncTransport {
 
   uploadPutCount = 0;
   downloadCount = 0;
+  upsertEntryCalls = 0;
   upsertPlaceCalls = 0;
   closed = false;
   failNextFinishUpload = false;
   failNextFetchSnapshot = false;
   failNextUpsertEntry = false;
+  failNextDownloadBlob = false;
   holdNextFetchSnapshot: Promise<void> | undefined;
   onBeforeDownloadBlob: ((url: string) => Promise<void> | void) | undefined;
   onBeforeUpsertEntry:
@@ -317,6 +337,10 @@ class FakeCloudTransport implements SyncTransport {
 
   async downloadBlob(url: string) {
     if (this.onBeforeDownloadBlob) await this.onBeforeDownloadBlob(url);
+    if (this.failNextDownloadBlob) {
+      this.failNextDownloadBlob = false;
+      throw new Error('Simulated R2 download failure');
+    }
     this.downloadCount += 1;
     const r2Key = url.replace('r2://', '');
     const bytes = this.r2Objects.get(r2Key);
@@ -325,6 +349,7 @@ class FakeCloudTransport implements SyncTransport {
   }
 
   async upsertEntry(args: Parameters<SyncTransport['upsertEntry']>[0]) {
+    this.upsertEntryCalls += 1;
     if (this.onBeforeUpsertEntry) await this.onBeforeUpsertEntry(args);
     if (this.failNextUpsertEntry) {
       this.failNextUpsertEntry = false;
@@ -1691,6 +1716,247 @@ describe('SyncSession end-to-end offline behavior', () => {
     expect(store.entries.has(hugeKey)).toBe(true);
     expect(transport.entries.has(hugeKey)).toBe(false);
     expect(transport.entries.has(normalKey)).toBe(true);
+
+    await session.stop();
+  });
+
+  test('retries an interrupted pull snapshot on triggerFlush after initial reconciliation', async () => {
+    const store = new InMemoryLocalStore();
+    const transport = new FakeCloudTransport();
+    const errors: unknown[] = [];
+
+    const session = new SyncSession({
+      userId: 'u1',
+      deviceId: 'd1',
+      transport,
+      store,
+      onError: (err) => errors.push(err)
+    });
+
+    await session.start();
+    expect(errors).toHaveLength(0);
+
+    // After initial sync completes, another device adds a cloud document and R2 download fails once.
+    const key = 'text:later-pull' as DocKey;
+    const doc = makeDoc('Later Pull', 'Pulled after reconnect.');
+    const env = await encodeDocEnvelope(doc);
+    transport.r2Objects.set(
+      `deployments/test/users/u1/v1/${env.hash}.json.gz`,
+      env.gzipped
+    );
+    transport.readyDocs.add(env.hash);
+    transport.entries.set(key, {
+      key,
+      generation: 'g-later',
+      docHash: env.hash,
+      title: 'Later Pull',
+      kind: 'text',
+      added: 10,
+      opened: 20,
+      revision: 1,
+      lastOpId: 'op-later'
+    });
+    transport.failNextDownloadBlob = true;
+
+    transport.emitSnapshot();
+    // Wait for queued reconcileSnapshot to fail before calling triggerFlush.
+    await new Promise((resolve) => setTimeout(resolve, 10));
+    expect(errors).toHaveLength(1);
+    expect(store.entries.has(key)).toBe(false);
+
+    // Reconnect / visibilitychange triggers flush, which retries the interrupted snapshot pull.
+    await session.triggerFlush();
+    expect(store.entries.has(key)).toBe(true);
+    expect(store.docs.get(key)).toEqual(doc);
+    expect(transport.downloadCount).toBe(1);
+
+    // Another triggerFlush does not re-download once the snapshot succeeded.
+    await session.triggerFlush();
+    expect(transport.downloadCount).toBe(1);
+
+    await session.stop();
+  });
+
+  test('stops draining outbox when ackOutbox returns false instead of resending mutations in a loop', async () => {
+    const key = 'text:ack-fail' as DocKey;
+    const doc = makeDoc('Ack Fail', 'Single send.');
+    const store = new InMemoryLocalStore();
+    store.entries.set(key, {
+      key,
+      id: 'id-ack-1',
+      title: 'Ack Fail',
+      kind: 'text',
+      added: 1,
+      opened: 2
+    });
+    store.docs.set(key, doc);
+
+    const transport = new FakeCloudTransport();
+    const errors: unknown[] = [];
+    const session = new SyncSession({
+      userId: 'u1',
+      deviceId: 'd1',
+      transport,
+      store,
+      onError: (err) => errors.push(err)
+    });
+
+    store.failNextAckOutbox = true;
+    await session.start();
+
+    expect(transport.upsertEntryCalls).toBe(1);
+    expect(errors).toHaveLength(1);
+    expect(store.outbox.size).toBe(1);
+
+    // Later flush succeeds and clears the outbox.
+    await session.triggerFlush();
+    expect(store.outbox.size).toBe(0);
+    expect(transport.entries.has(key)).toBe(true);
+
+    await session.stop();
+  });
+
+  test('does not carry local reading place or Entry.id across cloud document body replacement', async () => {
+    const key = 'text:body-replace-place' as DocKey;
+    const docV1 = makeDoc('Body V1', 'Old body text.');
+    const docV2 = makeDoc('Body V2', 'Brand new replacement body.');
+    const envV1 = await encodeDocEnvelope(docV1);
+    const envV2 = await encodeDocEnvelope(docV2);
+
+    // Direct planMerge verification
+    let counter = 0;
+    const plan = planMerge(
+      {
+        entries: [
+          {
+            key,
+            id: 'old-local-id',
+            title: 'Body V1',
+            kind: 'text',
+            added: 1,
+            opened: 10,
+            read: 0.5
+          }
+        ],
+        docHashes: new Map([[key, envV1.hash]]),
+        places: new Map([[key, { index: 0, offset: 5 }]]),
+        aliases: new Map()
+      },
+      {
+        entries: [
+          {
+            key,
+            generation: 'gen-v2',
+            docHash: envV2.hash,
+            title: 'Body V2',
+            kind: 'text',
+            added: 1,
+            opened: 20,
+            revision: 2,
+            lastOpId: 'op-v2'
+          }
+        ],
+        places: [],
+        aliases: [],
+        readyDocs: [envV2.hash]
+      },
+      new Map(),
+      [],
+      {
+        userId: 'u1',
+        deviceId: 'd1',
+        newId: () => `new-id-${String(++counter)}`,
+        now: 100
+      }
+    );
+
+    expect(plan.placesToPush).toEqual([]);
+    expect(plan.adoptEntries).toHaveLength(1);
+    expect(plan.adoptEntries[0]?.needsDocDownload).toBe(true);
+    expect(plan.adoptEntries[0]?.entry.id).not.toBe('old-local-id');
+    expect(plan.adoptEntries[0]?.entry.read).toBeUndefined();
+
+    // End-to-end SyncSession verification
+    const store = new InMemoryLocalStore();
+    store.entries.set(key, {
+      key,
+      id: 'old-local-id',
+      title: 'Body V1',
+      kind: 'text',
+      added: 1,
+      opened: 10,
+      read: 0.5
+    });
+    store.docs.set(key, docV1);
+    store.places.set(key, { index: 0, offset: 5 });
+
+    const transport = new FakeCloudTransport();
+    transport.r2Objects.set(
+      `deployments/test/users/u1/v1/${envV2.hash}.json.gz`,
+      envV2.gzipped
+    );
+    transport.readyDocs.add(envV2.hash);
+    transport.entries.set(key, {
+      key,
+      generation: 'gen-v2',
+      docHash: envV2.hash,
+      title: 'Body V2',
+      kind: 'text',
+      added: 1,
+      opened: 20,
+      revision: 2,
+      lastOpId: 'op-v2'
+    });
+
+    const session = new SyncSession({
+      userId: 'u1',
+      deviceId: 'd1',
+      transport,
+      store
+    });
+    await session.start();
+
+    expect(store.docs.get(key)).toEqual(docV2);
+    expect(store.entries.get(key)?.id).not.toBe('old-local-id');
+    expect(store.entries.get(key)?.read).toBeUndefined();
+    expect(store.places.get(key)).toBeUndefined();
+    expect(transport.places.has(key)).toBe(false);
+    expect(transport.upsertPlaceCalls).toBe(0);
+
+    await session.stop();
+  });
+
+  test('uploads more than four local documents cleanly and keeps docHash cache without repeat transfers', async () => {
+    const store = new InMemoryLocalStore();
+    for (let i = 0; i < 6; i += 1) {
+      const key = `text:bulk-${String(i)}` as DocKey;
+      store.entries.set(key, {
+        key,
+        id: `id-bulk-${String(i)}`,
+        title: `Book ${String(i)}`,
+        kind: 'text',
+        added: i + 1,
+        opened: i + 10
+      });
+      store.docs.set(key, makeDoc(`Book ${String(i)}`, `Content ${String(i)}`));
+    }
+
+    const transport = new FakeCloudTransport();
+    const session = new SyncSession({
+      userId: 'u1',
+      deviceId: 'd1',
+      transport,
+      store
+    });
+
+    await session.start();
+    expect(transport.uploadPutCount).toBe(6);
+    expect(transport.entries.size).toBe(6);
+
+    transport.emitSnapshot();
+    await session.triggerFlush();
+    expect(transport.uploadPutCount).toBe(6);
+    expect(transport.downloadCount).toBe(0);
 
     await session.stop();
   });

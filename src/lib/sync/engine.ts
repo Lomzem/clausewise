@@ -188,7 +188,8 @@ export const planMerge = (
     liveKeyGeneration.set(key, cloudEntry.generation);
     const matchingCloudPlace =
       cloudPlace !== undefined &&
-      cloudPlace.generation === cloudEntry.generation
+      cloudPlace.generation === cloudEntry.generation &&
+      cloudPlace.docHash === cloudEntry.docHash
         ? cloudPlace
         : undefined;
 
@@ -242,15 +243,18 @@ export const planMerge = (
 
     const shouldAdoptCloudPlace =
       matchingCloudPlace !== undefined &&
-      !pendingPlaceKeys.has(key) &&
-      (known === undefined ||
-        known.generation !== cloudEntry.generation ||
-        matchingCloudPlace.revision > known.placeRevision ||
-        local.places.get(key) === undefined);
+      (needsDocDownload ||
+        (!pendingPlaceKeys.has(key) &&
+          (known === undefined ||
+            known.generation !== cloudEntry.generation ||
+            matchingCloudPlace.revision > known.placeRevision ||
+            local.places.get(key) === undefined)));
 
     const effectiveRead = shouldAdoptCloudPlace
       ? matchingCloudPlace.read
-      : localEntry.read;
+      : needsDocDownload
+        ? undefined
+        : localEntry.read;
 
     const entryChanged =
       needsDocDownload ||
@@ -263,7 +267,7 @@ export const planMerge = (
       adoptEntries.push({
         entry: {
           key,
-          id: localEntry.id,
+          id: needsDocDownload ? options.newId() : localEntry.id,
           title: cloudEntry.title,
           kind: cloudEntry.kind,
           added: mergedAdded,
@@ -304,6 +308,7 @@ export const planMerge = (
     if (
       matchingCloudPlace === undefined &&
       localPlace !== undefined &&
+      localDocHash === cloudEntry.docHash &&
       !pendingPlaceKeys.has(key)
     ) {
       placesToPush.push({
@@ -334,7 +339,9 @@ export const planMerge = (
               read: matchingCloudPlace.read
             }
           }
-        : known?.lastPlace !== undefined
+        : known?.lastPlace !== undefined &&
+            known.generation === cloudEntry.generation &&
+            known.docHash === cloudEntry.docHash
           ? { lastPlace: known.lastPlace }
           : {})
     });

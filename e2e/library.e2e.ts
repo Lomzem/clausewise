@@ -1529,9 +1529,11 @@ test('Close keeps the checkpoint and save-error warning until the async place sa
   await page.reload();
   await expect(page.locator('[data-reader]')).toHaveCount(0);
   await expect(page.getByRole('button', { name: 'Paste' })).toBeVisible();
-  expect(
-    await page.evaluate(() => sessionStorage.getItem('clausewise:reading'))
-  ).toBeNull();
+  await expect
+    .poll(() =>
+      page.evaluate(() => sessionStorage.getItem('clausewise:reading'))
+    )
+    .toBeNull();
 });
 
 test('another tab mutating the library refreshes an open home tab immediately and on visibilitychange', async ({

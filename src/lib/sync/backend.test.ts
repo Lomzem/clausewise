@@ -203,7 +203,16 @@ afterEach(() => {
 describe('policy helpers', () => {
   test('ALLOWED_EMAILS allowlist and deployment-isolated R2 keys and size caps', () => {
     expect(isEmailAllowed('anyone@example.com', false, undefined)).toBe(true);
+    expect(isEmailAllowed('anyone@example.com', false, '')).toBe(true);
     expect(isEmailAllowed('anyone@example.com', false, '   ')).toBe(true);
+
+    // Non-blank separator-only or malformed allowlists must fail closed.
+    expect(isEmailAllowed('alice@example.com', true, ', ,')).toBe(false);
+    expect(isEmailAllowed('alice@example.com', true, ';;;')).toBe(false);
+    expect(isEmailAllowed('alice@example.com', true, ' , ; , ')).toBe(false);
+    expect(isEmailAllowed('alice@example.com', true, 'not-an-email')).toBe(
+      false
+    );
 
     const list = 'Alice@Example.com, bob@example.com';
     expect(isEmailAllowed('alice@example.com', true, list)).toBe(true);

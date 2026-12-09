@@ -10,35 +10,49 @@ export const createSafeStorage = (
   backing: () => Storage | undefined = () =>
     typeof localStorage === 'undefined' ? undefined : localStorage
 ): SafeStorage => {
-  const memory = new Map<string, string>();
+  const pendingWrites = new Map<string, string>();
+  const pendingRemovals = new Set<string>();
   return {
     getItem: (key) => {
+      if (pendingRemovals.has(key)) return null;
+      if (pendingWrites.has(key)) return pendingWrites.get(key) ?? null;
+      try {
+        const storage = backing();
+        if (storage !== undefined) return storage.getItem(key);
+      } catch {
+        // Browser storage is blocked and there is no pending fallback value.
+      }
+      return null;
+    },
+    setItem: (key, value) => {
       try {
         const storage = backing();
         if (storage !== undefined) {
-          const found = storage.getItem(key);
-          if (found !== null) return found;
+          storage.setItem(key, value);
+          pendingWrites.delete(key);
+          pendingRemovals.delete(key);
+          return;
         }
       } catch {
-        // Fall through to in-memory storage when browser storage is blocked.
+        // Fall through to in-memory fallback when browser storage throws.
       }
-      return memory.get(key) ?? null;
-    },
-    setItem: (key, value) => {
-      memory.set(key, value);
-      try {
-        backing()?.setItem(key, value);
-      } catch {
-        // Keep in-memory copy when browser storage throws.
-      }
+      pendingRemovals.delete(key);
+      pendingWrites.set(key, value);
     },
     removeItem: (key) => {
-      memory.delete(key);
       try {
-        backing()?.removeItem(key);
+        const storage = backing();
+        if (storage !== undefined) {
+          storage.removeItem(key);
+          pendingWrites.delete(key);
+          pendingRemovals.delete(key);
+          return;
+        }
       } catch {
-        // Ignore storage errors on removal.
+        // Fall through to in-memory fallback when browser storage throws.
       }
+      pendingWrites.delete(key);
+      pendingRemovals.add(key);
     }
   };
 };

@@ -31,6 +31,7 @@ import {
 
 export const REMOTE_PLACE_THROTTLE_MS = 20_000;
 const MAX_REPLAN_ATTEMPTS = 5;
+const MAX_ENCODED_BYTES_CACHE = 4;
 
 export interface LocalSyncStore {
   readonly readLocalSnapshot: () => Promise<LocalLibrarySnapshot | undefined>;
@@ -90,12 +91,14 @@ export class SyncSession {
   private seq = 0;
   private metaCache = new Map<DocKey, SyncEntryMeta>();
   private readyDocs = new Set<string>();
-  private encodedCache = new Map<DocKey, EncodedDocEnvelope>();
+  private docHashByKey = new Map<DocKey, string>();
+  private encodedBytesCache = new Map<string, EncodedDocEnvelope>();
   private oversizedEntryIds = new Set<string>();
   private inFlightCreates = new Map<DocKey, string>();
   private cancelledGenerations = new Set<string>();
   private hasReconciled = false;
   private latestSnapshot: CloudSnapshot | undefined;
+  private pendingSnapshot: CloudSnapshot | undefined;
   private unsubscribe: (() => void) | undefined;
   private queueChain: Promise<void> = Promise.resolve();
 
@@ -132,6 +135,44 @@ export class SyncSession {
     this.pendingPlaces.delete(key);
     this.queuedPlaces.delete(key);
     this.clearPlaceTimerIfEmpty();
+  }
+
+  private cacheEncodedEnvelope(
+    key: DocKey,
+    envelope: EncodedDocEnvelope,
+    retainBytes = true
+  ): void {
+    this.docHashByKey.set(key, envelope.hash);
+    if (!retainBytes) return;
+    this.encodedBytesCache.delete(envelope.hash);
+    this.encodedBytesCache.set(envelope.hash, envelope);
+    while (this.encodedBytesCache.size > MAX_ENCODED_BYTES_CACHE) {
+      const oldest = this.encodedBytesCache.keys().next().value;
+      if (oldest === undefined) break;
+      this.encodedBytesCache.delete(oldest);
+    }
+  }
+
+  private forgetDocCache(key: DocKey): void {
+    const hash = this.docHashByKey.get(key);
+    this.docHashByKey.delete(key);
+    if (hash !== undefined) {
+      this.encodedBytesCache.delete(hash);
+    }
+  }
+
+  private async ackOutboxOrStop(
+    opIds: readonly string[],
+    metaUpdates?: readonly SyncEntryMeta[],
+    deleteMetaIds?: readonly string[]
+  ): Promise<boolean> {
+    const acked = await this.store.ackOutbox(opIds, metaUpdates, deleteMetaIds);
+    if (this.disposed) return false;
+    if (!acked) {
+      this.onError?.(new Error('Failed to acknowledge outbox operation.'));
+      return false;
+    }
+    return true;
   }
 
   private enqueueWork(work: () => Promise<void>): Promise<void> {
@@ -171,6 +212,7 @@ export class SyncSession {
       (snapshot) => {
         if (this.disposed) return;
         this.latestSnapshot = snapshot;
+        this.pendingSnapshot = snapshot;
         void this.enqueueWork(() => this.reconcileSnapshot(snapshot));
       },
       (error) => {
@@ -188,6 +230,10 @@ export class SyncSession {
     this.queuedPlaces.clear();
     this.inFlightPlaceByKey.clear();
     this.inFlightCreates.clear();
+    this.docHashByKey.clear();
+    this.encodedBytesCache.clear();
+    this.latestSnapshot = undefined;
+    this.pendingSnapshot = undefined;
     this.unsubscribe?.();
     this.unsubscribe = undefined;
     await this.transport.close();
@@ -195,7 +241,7 @@ export class SyncSession {
 
   async prepareDocEnvelope(key: DocKey, doc: Doc): Promise<EncodedDocEnvelope> {
     const encoded = await encodeDocEnvelope(doc);
-    if (!this.disposed) this.encodedCache.set(key, encoded);
+    if (!this.disposed) this.cacheEncodedEnvelope(key, encoded, true);
     return encoded;
   }
 
@@ -314,7 +360,7 @@ export class SyncSession {
       for (const { saved } of removed) {
         const key = saved.entry.key;
         cancelKeys.push(key);
-        this.encodedCache.delete(key);
+        this.forgetDocCache(key);
         this.clearPendingPlaceForKey(key);
 
         const meta = this.metaCache.get(key);
@@ -379,7 +425,7 @@ export class SyncSession {
         const encoded = await encodeDocEnvelope(item.saved.doc);
         map.set(item.saved.entry.key, encoded);
         if (!this.disposed)
-          this.encodedCache.set(item.saved.entry.key, encoded);
+          this.cacheEncodedEnvelope(item.saved.entry.key, encoded, true);
       } catch (error) {
         if (!this.disposed) this.onError?.(error);
       }
@@ -566,9 +612,13 @@ export class SyncSession {
     if (this.disposed) return Promise.resolve();
     return this.enqueueWork(async () => {
       await this.flushOutboxInternal();
-      if (!this.hasReconciled && !this.disposed) {
+      if (this.disposed) return;
+      if (!this.hasReconciled) {
         const snapshot = await this.transport.fetchSnapshot();
         if (this.disposed) return;
+        await this.reconcileSnapshot(snapshot);
+      } else if (this.pendingSnapshot !== undefined) {
+        const snapshot = this.latestSnapshot ?? this.pendingSnapshot;
         await this.reconcileSnapshot(snapshot);
       }
     });
@@ -579,16 +629,19 @@ export class SyncSession {
     docHash: string,
     localDocs?: ReadonlyMap<DocKey, Doc>
   ): Promise<boolean> {
-    if (this.readyDocs.has(docHash)) return true;
-    let envelope = this.encodedCache.get(key);
-    if (envelope === undefined || envelope.hash !== docHash) {
+    if (this.readyDocs.has(docHash)) {
+      this.encodedBytesCache.delete(docHash);
+      return true;
+    }
+    let envelope = this.encodedBytesCache.get(docHash);
+    if (envelope === undefined) {
       const doc =
         localDocs?.get(key) ??
         (await this.store.readLocalSnapshot())?.docs.get(key);
       if (doc === undefined || this.disposed) return false;
       envelope = await encodeDocEnvelope(doc);
       if (this.disposed) return false;
-      this.encodedCache.set(key, envelope);
+      this.cacheEncodedEnvelope(key, envelope, true);
     }
 
     const prepared = await this.transport.prepareUpload({
@@ -606,6 +659,8 @@ export class SyncSession {
       if (this.disposed) return false;
     }
     this.readyDocs.add(envelope.hash);
+    this.encodedBytesCache.delete(envelope.hash);
+    this.encodedBytesCache.delete(docHash);
     return true;
   }
 
@@ -662,8 +717,7 @@ export class SyncSession {
         .filter((op) => !keptIds.has(op.opId))
         .map((op) => op.opId);
       if (droppedIds.length > 0) {
-        await this.store.ackOutbox(droppedIds);
-        if (this.disposed) return;
+        if (!(await this.ackOutboxOrStop(droppedIds))) return;
       }
       if (reduced.length === 0) return;
 
@@ -680,7 +734,7 @@ export class SyncSession {
               op.payload.generation
             );
             if (this.cancelledGenerations.has(token)) {
-              await this.store.ackOutbox([op.opId]);
+              if (!(await this.ackOutboxOrStop([op.opId]))) return;
               continue;
             }
             this.inFlightCreates.set(op.payload.key, op.payload.generation);
@@ -691,7 +745,7 @@ export class SyncSession {
               );
               if (this.disposed) return;
               if (this.cancelledGenerations.has(token)) {
-                await this.store.ackOutbox([op.opId]);
+                if (!(await this.ackOutboxOrStop([op.opId]))) return;
                 continue;
               }
               if (!uploaded) return;
@@ -851,7 +905,7 @@ export class SyncSession {
               op.payload.generation
             );
             if (this.cancelledGenerations.has(token)) {
-              await this.store.ackOutbox([op.opId]);
+              if (!(await this.ackOutboxOrStop([op.opId]))) return;
               continue;
             }
             const currentMeta = this.metaCache.get(op.payload.key);
@@ -938,7 +992,7 @@ export class SyncSession {
               op.payload.generation
             );
             if (this.cancelledGenerations.has(token)) {
-              await this.store.ackOutbox([op.opId]);
+              if (!(await this.ackOutboxOrStop([op.opId]))) return;
               continue;
             }
             await this.transport.upsertAlias({
@@ -962,7 +1016,11 @@ export class SyncSession {
             this.onLibraryChanged?.();
           }
         }
-        await this.store.ackOutbox([op.opId], metaUpdates, deleteMetaIds);
+        if (
+          !(await this.ackOutboxOrStop([op.opId], metaUpdates, deleteMetaIds))
+        ) {
+          return;
+        }
       }
     }
   }
@@ -970,6 +1028,7 @@ export class SyncSession {
   private async reconcileSnapshot(snapshot: CloudSnapshot): Promise<void> {
     if (this.disposed) return;
     this.latestSnapshot = snapshot;
+    this.pendingSnapshot = snapshot;
     const downloadedByHash = new Map<string, DecodedDocEnvelope>();
 
     for (let attempt = 0; attempt < MAX_REPLAN_ATTEMPTS; attempt += 1) {
@@ -994,21 +1053,26 @@ export class SyncSession {
         if (this.oversizedEntryIds.has(entry.id)) continue;
         const doc = local.docs.get(entry.key);
         if (doc === undefined) continue;
-        let encoded = this.encodedCache.get(entry.key);
+        let docHash = this.docHashByKey.get(entry.key);
         const storedMeta = syncState.meta.get(entry.key);
         if (
-          encoded !== undefined &&
+          docHash !== undefined &&
           storedMeta !== undefined &&
-          storedMeta.docHash !== encoded.hash
+          storedMeta.docHash !== docHash
         ) {
-          this.encodedCache.delete(entry.key);
-          encoded = undefined;
+          this.forgetDocCache(entry.key);
+          docHash = undefined;
         }
-        if (encoded === undefined) {
+        if (docHash === undefined) {
           try {
-            encoded = await encodeDocEnvelope(doc);
+            const encoded = await encodeDocEnvelope(doc);
             if (this.disposed) return;
-            this.encodedCache.set(entry.key, encoded);
+            docHash = encoded.hash;
+            this.cacheEncodedEnvelope(
+              entry.key,
+              encoded,
+              !this.readyDocs.has(encoded.hash)
+            );
           } catch (error) {
             if (this.disposed) return;
             this.oversizedEntryIds.add(entry.id);
@@ -1016,7 +1080,7 @@ export class SyncSession {
             continue;
           }
         }
-        docHashes.set(entry.key, encoded.hash);
+        docHashes.set(entry.key, docHash);
       }
 
       const activePlaceKeys = new Set<DocKey>();
@@ -1227,17 +1291,21 @@ export class SyncSession {
           if (!adoption.needsDocDownload) continue;
           const downloaded = downloadedByHash.get(adoption.docHash);
           if (downloaded !== undefined) {
-            this.encodedCache.set(adoption.entry.key, downloaded.envelope);
+            this.docHashByKey.set(adoption.entry.key, downloaded.envelope.hash);
+            this.clearPendingPlaceForKey(adoption.entry.key);
           }
         }
         for (const key of plan.removeLocalKeys) {
-          this.encodedCache.delete(key);
+          this.forgetDocCache(key);
           this.clearPendingPlaceForKey(key);
         }
         if (outcome.changed) this.onLibraryChanged?.();
       }
 
       this.hasReconciled = true;
+      if (this.latestSnapshot === activeSnapshot) {
+        this.pendingSnapshot = undefined;
+      }
       if (mergeOutboxOps.length > 0 || syncState.outbox.length > 0) {
         await this.flushOutboxInternal();
       }

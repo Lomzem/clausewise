@@ -792,4 +792,64 @@ describe('IndexedDB robustness', () => {
     if (!syncState.ok) return;
     expect(syncState.value.meta.has(key)).toBe(false);
   });
+
+  test('applyCloudChanges assigns a new Entry.id and clears stale place when replacing a document body', async () => {
+    fake.install();
+    const key = 'text:replace-body' as DocKey;
+    const saved = await run(keep(key, key, sampleDoc('Version 1'), 100));
+    expect(saved.ok).toBe(true);
+    if (!saved.ok) return;
+
+    const originalId = saved.value.entry.id;
+    const placed = await run(
+      savePlace(key, originalId, { index: 0, offset: 8 }, 0.6)
+    );
+    expect(placed).toEqual({ ok: true, value: true });
+
+    const replacementDoc: Doc = {
+      title: 'Version 2',
+      origin: { kind: 'text' },
+      sections: [{ title: undefined, paragraphs: ['Completely new text.'] }]
+    };
+
+    const replaced = await run(
+      applyCloudChanges({
+        entries: [
+          {
+            entry: {
+              ...saved.value.entry,
+              title: 'Version 2',
+              opened: 200
+            },
+            doc: replacementDoc
+          }
+        ],
+        places: [],
+        removeKeys: [],
+        aliases: [],
+        removeAliases: [],
+        metaUpdates: []
+      })
+    );
+    expect(replaced).toEqual({
+      ok: true,
+      value: { status: 'applied', changed: true }
+    });
+
+    const snap = await run(readLocalSnapshot);
+    expect(snap.ok).toBe(true);
+    if (!snap.ok) return;
+    const updatedEntry = snap.value.entries.find((e) => e.key === key);
+    expect(updatedEntry).toBeDefined();
+    expect(updatedEntry?.id).not.toBe(originalId);
+    expect(updatedEntry?.read).toBeUndefined();
+    expect(snap.value.places.get(key)).toBeUndefined();
+    expect(snap.value.docs.get(key)).toEqual(replacementDoc);
+
+    // An already-open reader holding the old Entry.id cannot write its old anchor into the replacement body.
+    const staleWrite = await run(
+      savePlace(key, originalId, { index: 0, offset: 9 }, 0.7)
+    );
+    expect(staleWrite).toEqual({ ok: true, value: false });
+  });
 });

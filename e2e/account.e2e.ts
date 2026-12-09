@@ -81,6 +81,9 @@ test('Sign in opens the account sheet with Google and GitHub buttons, valid tap 
   await signIn.click();
   const dialog = page.getByRole('dialog', { name: 'Sign in' });
   await expect(dialog).toBeVisible();
+  await page.evaluate(() =>
+    Promise.all(document.getAnimations().map((animation) => animation.finished))
+  );
 
   const google = dialog.getByRole('button', {
     name: 'Continue with Google',

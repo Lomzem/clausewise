@@ -870,15 +870,31 @@ export const applyCloudChanges = (
           const existingReq = stores.entries.get(entry.key);
           existingReq.onsuccess = () => {
             const existing = parseEntry(existingReq.result);
-            const preservedId = existing?.id ?? entry.id;
+            const replacingDoc = doc !== undefined && existing !== undefined;
+            const nextId = replacingDoc
+              ? entry.id !== existing.id
+                ? entry.id
+                : crypto.randomUUID()
+              : (existing?.id ?? entry.id);
+            const { read: entryRead, ...entryWithoutRead } = entry;
+            const nextRead =
+              place !== undefined
+                ? place.read
+                : replacingDoc
+                  ? undefined
+                  : entryRead;
             stores.aliases.delete(entry.key);
             stores.entries.put({
-              ...entry,
-              id: preservedId,
-              ...(place !== undefined ? { read: place.read } : {})
+              ...entryWithoutRead,
+              id: nextId,
+              ...(nextRead !== undefined ? { read: nextRead } : {})
             });
             if (doc !== undefined) stores.docs.put(doc, entry.key);
-            if (place !== undefined) stores.places.put(place.anchor, entry.key);
+            if (place !== undefined) {
+              stores.places.put(place.anchor, entry.key);
+            } else if (replacingDoc) {
+              stores.places.delete(entry.key);
+            }
             changed = true;
           };
         }

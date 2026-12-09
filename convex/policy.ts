@@ -6,12 +6,14 @@ const DOC_HASH = /^[0-9a-f]{64}$/;
 
 export const parseAllowedEmails = (
   raw: string | undefined
-): ReadonlySet<string> => {
-  if (raw === undefined) return new Set();
+): ReadonlySet<string> | null => {
+  if (raw === undefined || raw.trim() === '') return null;
   const allowed = new Set<string>();
-  for (const part of raw.split(',')) {
+  for (const part of raw.split(/[,;]/)) {
     const normalized = part.trim().toLowerCase();
-    if (normalized !== '') allowed.add(normalized);
+    if (normalized !== '' && normalized.includes('@')) {
+      allowed.add(normalized);
+    }
   }
   return allowed;
 };
@@ -22,7 +24,8 @@ export const isEmailAllowed = (
   rawAllowlist: string | undefined
 ): boolean => {
   const allowed = parseAllowedEmails(rawAllowlist);
-  if (allowed.size === 0) return true;
+  if (allowed === null) return true;
+  if (allowed.size === 0) return false;
   if (emailVerified !== true || typeof email !== 'string') return false;
   return allowed.has(email.trim().toLowerCase());
 };

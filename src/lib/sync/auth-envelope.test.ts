@@ -85,6 +85,55 @@ describe('safeStorage resilience', () => {
     const firstId = getOrCreateDeviceId(safe);
     expect(firstId).toBe(getOrCreateDeviceId(safe));
   });
+
+  test('does not revive keys deleted externally in backing storage and isolates fallback writes/removals', () => {
+    const backingMap = new Map<string, string>();
+    let failSet = false;
+    let failRemove = false;
+    const backing = {
+      getItem: (key: string) => backingMap.get(key) ?? null,
+      setItem: (key: string, value: string) => {
+        if (failSet) throw new DOMException('Quota', 'QuotaExceededError');
+        backingMap.set(key, value);
+      },
+      removeItem: (key: string) => {
+        if (failRemove) throw new DOMException('Blocked', 'SecurityError');
+        backingMap.delete(key);
+      }
+    } as unknown as Storage;
+
+    const safe = createSafeStorage(() => backing);
+    safe.setItem('auth_cookie', 'session-1');
+    expect(safe.getItem('auth_cookie')).toBe('session-1');
+
+    // Simulate another tab signing out and removing the key from localStorage.
+    backingMap.delete('auth_cookie');
+    expect(safe.getItem('auth_cookie')).toBeNull();
+
+    // Failed setItem is served from pending fallback until backing write succeeds.
+    failSet = true;
+    safe.setItem('auth_cookie', 'session-2');
+    expect(safe.getItem('auth_cookie')).toBe('session-2');
+    expect(backingMap.has('auth_cookie')).toBe(false);
+
+    failSet = false;
+    safe.setItem('auth_cookie', 'session-3');
+    expect(backingMap.get('auth_cookie')).toBe('session-3');
+    backingMap.delete('auth_cookie');
+    expect(safe.getItem('auth_cookie')).toBeNull();
+
+    // Failed removeItem shadows the stale backing value until backing removal succeeds.
+    backingMap.set('auth_cookie', 'stale-session');
+    failRemove = true;
+    safe.removeItem('auth_cookie');
+    expect(safe.getItem('auth_cookie')).toBeNull();
+    expect(backingMap.get('auth_cookie')).toBe('stale-session');
+
+    failRemove = false;
+    safe.removeItem('auth_cookie');
+    expect(backingMap.has('auth_cookie')).toBe(false);
+    expect(safe.getItem('auth_cookie')).toBeNull();
+  });
 });
 
 describe('auth URL helpers and ?ott= redemption serialization', () => {
