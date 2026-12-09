@@ -211,6 +211,14 @@ const routes: { readonly [T in Task]: Route } = {
       await user.tap(button(user.page, 'Edit'));
       await user.tap(button(user.page, 'Select all'));
       await user.tap(button(user.page, `Remove ${String(NOTES.length)}`));
+      await user.tap(
+        user.page
+          .getByRole('dialog', {
+            name: `Remove all ${String(NOTES.length)}?`
+          })
+          .getByRole('button', { name: 'Remove all', exact: true })
+      );
+      await expect(user.page.getByRole('dialog')).toHaveCount(0);
       await expect(
         user.page.getByRole('main').getByRole('listitem')
       ).toHaveCount(0);

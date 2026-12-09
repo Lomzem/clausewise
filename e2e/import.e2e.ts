@@ -8,13 +8,12 @@ import {
   packageDocument,
   zip
 } from '../src/lib/import/test-files.ts';
-import { expectTapTargets, laidOut } from './reading.ts';
+import { expectTapTargets, homeChoices, laidOut } from './reading.ts';
 
 const FIXTURES = new URL('fixtures/', import.meta.url);
 const fixturePath = (name: string) => fileURLToPath(new URL(name, FIXTURES));
 const ARTICLE_URL = 'https://en.wikipedia.org/wiki/Clause';
 const WORKER = 'https://clausewise-fetch.lawjaylee1.workers.dev/';
-const CHOICES = ['Paste', 'Open link', 'Choose file'];
 const BLANK_PDF = `%PDF-1.4
 1 0 obj <</Type /Catalog /Pages 2 0 R>> endobj
 2 0 obj <</Type /Pages /Kids [3 0 R] /Count 1>> endobj
@@ -84,15 +83,16 @@ const readLink = async (page: Page) => {
 
 const expectFormError = async (page: Page, message: string) => {
   await expect(page.getByRole('alert')).toHaveText(message);
-  expect(await visibleLines(page)).toEqual([...CHOICES, message]);
+  expect(await visibleLines(page)).toEqual([
+    ...(await homeChoices(page)),
+    message
+  ]);
 };
 
-test('the empty home screen shows only the three import choices', async ({
-  page
-}) => {
+test('the empty home screen shows only the home choices', async ({ page }) => {
   await page.goto('./');
   await expect(page.getByRole('button', { name: 'Paste' })).toBeVisible();
-  expect(await visibleLines(page)).toEqual(CHOICES);
+  expect(await visibleLines(page)).toEqual(await homeChoices(page));
   await shot(page, 'home');
 });
 
@@ -100,18 +100,19 @@ test('pasted text becomes paragraphs split on blank lines', async ({
   page
 }) => {
   await page.goto('./');
+  const choices = await homeChoices(page);
   const choice = page.getByRole('button', { name: 'Paste' });
   await choice.click();
   await expect(choice).toHaveAttribute('aria-expanded', 'true');
   const box = page.getByRole('textbox', { name: 'Text' });
   await expect(box).toBeFocused();
   await expect(page.getByRole('button', { name: 'Read text' })).toHaveCount(0);
-  expect(await visibleLines(page)).toEqual(CHOICES);
+  expect(await visibleLines(page)).toEqual(choices);
 
   await box.fill(
     'The cat sat on the mat\nwhile the dog slept.\n\nThen the rain came.'
   );
-  expect(await visibleLines(page)).toEqual([...CHOICES, 'Read text']);
+  expect(await visibleLines(page)).toEqual([...choices, 'Read text']);
   const filled = await page
     .getByRole('button')
     .evaluateAll(async (buttons, submit) => {
@@ -229,7 +230,10 @@ test('a link falls back to the Worker, shows the document at once, then fills it
   await expect(field).toBeFocused();
   await expect(page.getByRole('button', { name: 'Read link' })).toHaveCount(0);
   await field.fill(ARTICLE_URL);
-  expect(await visibleLines(page)).toEqual([...CHOICES, 'Read link']);
+  expect(await visibleLines(page)).toEqual([
+    ...(await homeChoices(page)),
+    'Read link'
+  ]);
   await page.getByRole('button', { name: 'Read link' }).click();
 
   const pending = page.locator('article[aria-busy="true"]');
@@ -341,7 +345,7 @@ test('a page with no article shows a short error in the form', async ({
     'This page has no article to read.'
   );
   expect(await visibleLines(page)).toEqual([
-    ...CHOICES,
+    ...(await homeChoices(page)),
     'Read link',
     'This page has no article to read.'
   ]);
@@ -362,7 +366,7 @@ test('an unreachable Worker shows a short error in the form', async ({
     ARTICLE_URL
   );
   expect(await visibleLines(page)).toEqual([
-    ...CHOICES,
+    ...(await homeChoices(page)),
     'Read link',
     "Couldn't reach the article service."
   ]);
@@ -378,7 +382,7 @@ test('an importer that fails to load returns to the form with an error', async (
   await page.getByRole('button', { name: 'Read text' }).click();
   await expect(page.getByRole('alert')).toHaveText("This couldn't be opened.");
   expect(await visibleLines(page)).toEqual([
-    ...CHOICES,
+    ...(await homeChoices(page)),
     'Read text',
     "This couldn't be opened."
   ]);
@@ -406,7 +410,10 @@ test('closing an import before its importer fails to load keeps the form clear',
   await expect(page.getByRole('button', { name: 'Read text' })).toBeVisible();
   await page.waitForLoadState('networkidle');
   await expect(page.getByRole('alert')).toHaveCount(0);
-  expect(await visibleLines(page)).toEqual([...CHOICES, 'Read text']);
+  expect(await visibleLines(page)).toEqual([
+    ...(await homeChoices(page)),
+    'Read text'
+  ]);
 });
 
 test('a text that opened leaves an empty field for the next one', async ({
@@ -499,7 +506,7 @@ test('Paste with a blank clipboard opens the text field, focused', async ({
   await page.getByRole('button', { name: 'Paste' }).click();
   const box = page.getByRole('textbox', { name: 'Text' });
   await expect(box).toBeFocused();
-  expect(await visibleLines(page)).toEqual(CHOICES);
+  expect(await visibleLines(page)).toEqual(await homeChoices(page));
   await shot(page, 'paste-fallback');
 });
 

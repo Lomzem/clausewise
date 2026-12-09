@@ -21,15 +21,17 @@
     startRead,
     onclose,
     onplace,
-    onremove
+    onremove,
+    onsave
   }: {
     title: string;
     doc: Doc | undefined;
     start?: Anchor | undefined;
     startRead?: number | undefined;
-    onclose: () => void;
+    onclose: (settled?: Promise<void>) => void;
     onplace?: ((anchor: Anchor, read: number) => Promise<boolean>) | undefined;
     onremove?: ((byKeyboard: boolean) => void) | undefined;
+    onsave?: (() => void) | undefined;
   } = $props();
 
   let settings = $state(loadSettings());
@@ -273,24 +275,32 @@
     });
   };
 
-  const savePlaceNow = () => {
+  const savePlaceNow = (): Promise<void> | undefined => {
     noteMovement();
-    if (opening !== undefined) return;
+    if (opening !== undefined) return saver.flush();
     const current = placeBeforeReflow();
     if (current !== undefined) {
       const read = readOf(current);
       showProgress(read);
       saver.note(current, read);
     }
-    saver.flush();
+    return saver.flush();
   };
 
-  const leave = (then: () => void) => {
-    savePlaceNow();
-    then();
+  let hadPlace = false;
+  $effect(() => {
+    const hasPlace = onplace !== undefined;
+    if (hasPlace && !hadPlace) untrack(savePlaceNow);
+    hadPlace = hasPlace;
+  });
+
+  const leave = (then: (settled?: Promise<void>) => void) => {
+    then(savePlaceNow());
   };
 
-  onDestroy(saver.flush);
+  onDestroy(() => {
+    void saver.flush();
+  });
 
   const changeSettings = (next: Settings) => {
     keepPlace(() => (settings = next));
@@ -410,10 +420,13 @@
   });
 </script>
 
-<svelte:window onscroll={rememberPlace} onpagehide={savePlaceNow} />
+<svelte:window
+  onscroll={rememberPlace}
+  onpagehide={() => void savePlaceNow()}
+/>
 <svelte:document
   onvisibilitychange={() => {
-    if (document.visibilityState === 'hidden') savePlaceNow();
+    if (document.visibilityState === 'hidden') void savePlaceNow();
   }}
 />
 
@@ -445,6 +458,8 @@
         >
           <Trash2Icon />
         </Button>
+      {:else if onsave !== undefined}
+        <Button variant="ghost" size="lg" onclick={onsave}>Save</Button>
       {/if}
     </div>
     {#if progress !== undefined}

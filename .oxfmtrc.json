@@ -5,6 +5,7 @@
   "trailingComma": "none",
   "svelte": true,
   "sortPackageJson": false,
+  "ignorePatterns": ["convex/_generated/**"],
   "sortTailwindcss": {
     "stylesheet": "./src/routes/layout.css",
     "functions": ["cn", "tv"]

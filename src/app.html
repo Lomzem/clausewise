@@ -50,10 +50,14 @@
         early.stop = () => removeEventListener('click', take, true);
         window.clausewiseEarly = early;
         try {
+          const reading = sessionStorage.getItem('clausewise:reading');
+          const checkpoint = reading === null ? null : JSON.parse(reading);
           if (
             location.hash === '' &&
             performance.getEntriesByType('navigation')[0]?.type === 'reload' &&
-            sessionStorage.getItem('clausewise:reading') !== null
+            typeof checkpoint === 'object' &&
+            checkpoint !== null &&
+            checkpoint.closed !== true
           ) {
             early.resume = true;
             document.documentElement.dataset.resuming = '';

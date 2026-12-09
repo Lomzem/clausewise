@@ -25,19 +25,31 @@ export const anchorSaver = (
   let committed: Recorded | undefined;
   let saving: Recorded | undefined;
   let pending: Recorded | undefined;
+  let active: Promise<void> | undefined;
   let timer: ReturnType<typeof setTimeout> | undefined;
 
-  const flush = () => {
+  const flush = (): Promise<void> | undefined => {
     clearTimeout(timer);
     timer = undefined;
     const next = pending;
     pending = undefined;
-    if (next === undefined || same(next, saving ?? committed)) return;
+    if (next === undefined || same(next, saving ?? committed)) return active;
     saving = next;
-    void save(next.anchor, next.read).then((ok) => {
-      if (saving === next) saving = undefined;
-      committed = ok ? next : undefined;
+    const current = save(next.anchor, next.read).then(
+      (ok) => {
+        if (saving === next) saving = undefined;
+        committed = ok ? next : undefined;
+      },
+      () => {
+        if (saving === next) saving = undefined;
+        committed = undefined;
+      }
+    );
+    const tracked = current.finally(() => {
+      if (active === tracked) active = undefined;
     });
+    active = tracked;
+    return tracked;
   };
 
   const note = ({ index, offset }: Anchor, read: number) => {

@@ -3,7 +3,10 @@ import { checkUrl, type AllowedUrl } from './policy';
 export const UPSTREAM_TIMEOUT_MS = 10_000;
 const MAX_BODY_BYTES = 5 * 1024 * 1024;
 const MAX_REDIRECTS = 5;
-const PAGES_ORIGIN = 'https://lomzem.github.io';
+const ALLOWED_ORIGINS = new Set([
+  'https://clausewise.lomzem.dev',
+  'https://lomzem.github.io'
+]);
 const DEV_HOSTS = new Set(['localhost', '127.0.0.1']);
 const HTML_TYPES = new Set(['text/html', 'application/xhtml+xml']);
 const REDIRECT_STATUSES = new Set([301, 302, 303, 307, 308]);
@@ -23,7 +26,7 @@ type AllowedOrigin = string & { readonly __brand: 'AllowedOrigin' };
 
 const allowedOrigin = (origin: string | null): AllowedOrigin | null => {
   if (origin === null) return null;
-  if (origin === PAGES_ORIGIN) return origin as AllowedOrigin;
+  if (ALLOWED_ORIGINS.has(origin)) return origin as AllowedOrigin;
   const url = URL.parse(origin);
   const isDevOrigin =
     url !== null &&
