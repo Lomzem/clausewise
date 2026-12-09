@@ -90,6 +90,7 @@
   let listLoaded = $state(false);
   let listFailed = $state(false);
   let confirmRemoveAll = $state(false);
+  let confirmRemoveCount = $state(0);
   const opened = $derived(view.kind === 'reading' ? view.saved : undefined);
   let text = $state('');
   let link = $state('');
@@ -150,8 +151,10 @@
     if (listed.length === 0) {
       editing = false;
       confirmRemoveAll = false;
-    } else if (!allChosen) {
+    } else if (!allChosen || picked.length <= 1) {
       confirmRemoveAll = false;
+    } else if (confirmRemoveAll) {
+      confirmRemoveCount = picked.length;
     }
   };
 
@@ -855,6 +858,7 @@
                   size="lg"
                   onclick={(event) => {
                     if (allChosen && picked.length > 1) {
+                      confirmRemoveCount = picked.length;
                       confirmRemoveAll = true;
                       return;
                     }
@@ -927,7 +931,7 @@
   <Sheet.Root bind:open={confirmRemoveAll}>
     <Sheet.Content side="bottom" showCloseButton={false}>
       <Sheet.Header>
-        <Sheet.Title>Remove all {picked.length}?</Sheet.Title>
+        <Sheet.Title>Remove all {confirmRemoveCount}?</Sheet.Title>
       </Sheet.Header>
       <Sheet.Footer>
         <Button

@@ -1404,31 +1404,54 @@ test('Close keeps the checkpoint and save-error warning until the async place sa
     const pendingOpens: Array<() => void> = [];
     Object.assign(window, {
       connections,
+      pendingOpens,
       releaseOpens: () => {
         while (pendingOpens.length > 0) pendingOpens.shift()!();
       }
     });
     const open = IDBFactory.prototype.open;
     IDBFactory.prototype.open = function (...args) {
-      const request = open.apply(this, args);
       if ('holdOpen' in window) {
-        let handler: ((event: Event) => void) | null = null;
-        Object.defineProperty(request, 'onsuccess', {
-          configurable: true,
-          get: () => handler,
-          set: (fn: ((event: Event) => void) | null) => {
-            handler = fn;
-          }
+        const deferred: {
+          onupgradeneeded: ((event: Event) => void) | null;
+          onblocked: ((event: Event) => void) | null;
+          onsuccess: ((event: Event) => void) | null;
+          onerror: ((event: Event) => void) | null;
+          result: IDBDatabase | undefined;
+          error: DOMException | null;
+        } = {
+          onupgradeneeded: null,
+          onblocked: null,
+          onsuccess: null,
+          onerror: null,
+          result: undefined,
+          error: null
+        };
+        pendingOpens.push(() => {
+          const real = open.apply(this, args);
+          real.onupgradeneeded = (event) => {
+            deferred.result = real.result;
+            deferred.onupgradeneeded?.(event);
+          };
+          real.onblocked = (event) => {
+            deferred.onblocked?.(event);
+          };
+          real.onsuccess = (event) => {
+            deferred.result = real.result;
+            connections.push(real.result);
+            deferred.onsuccess?.(event);
+          };
+          real.onerror = (event) => {
+            deferred.error = real.error;
+            deferred.onerror?.(event);
+          };
         });
-        request.addEventListener('success', (event) => {
-          connections.push(request.result);
-          pendingOpens.push(() => handler?.call(request, event));
-        });
-      } else {
-        request.addEventListener('success', () =>
-          connections.push(request.result)
-        );
+        return deferred as unknown as IDBOpenDBRequest;
       }
+      const request = open.apply(this, args);
+      request.addEventListener('success', () =>
+        connections.push(request.result)
+      );
       return request;
     };
   });
@@ -1461,6 +1484,15 @@ test('Close keeps the checkpoint and save-error warning until the async place sa
 
   await page.getByRole('button', { name: 'Open link' }).click();
   await expect(page.getByRole('textbox', { name: 'Link' })).toBeVisible();
+
+  await expect
+    .poll(() =>
+      page.evaluate(
+        () =>
+          (window as unknown as { pendingOpens: unknown[] }).pendingOpens.length
+      )
+    )
+    .toBeGreaterThan(0);
 
   await page.evaluate(() => {
     Reflect.deleteProperty(window, 'holdOpen');

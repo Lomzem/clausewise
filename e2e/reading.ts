@@ -58,6 +58,10 @@ export const firstVisibleCharacter = (page: Page) =>
     const range = document.createRange();
     let offset = 0;
     for (const paragraph of document.querySelectorAll('article p')) {
+      if (paragraph.getBoundingClientRect().bottom <= line) {
+        offset += (paragraph.textContent ?? '').replace(/\s/g, '').length;
+        continue;
+      }
       const walker = document.createTreeWalker(paragraph, NodeFilter.SHOW_TEXT);
       for (let node = walker.nextNode(); node; node = walker.nextNode()) {
         const text = node.textContent ?? '';
