@@ -216,7 +216,7 @@ test.each([
   ['light', ':root {'],
   ['dark', '@media (prefers-color-scheme: dark) {']
 ])(
-  'the selected option in %s mode stands 3:1 apart from the sheet',
+  'the selected option in %s mode stands 3:1 apart from the dialog',
   (_, opening) => {
     const theme = tokens(block(opening));
     expect(

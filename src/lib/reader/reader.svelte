@@ -11,7 +11,7 @@
   import { fitOptions, SAMPLE } from './measure';
   import type { Viewport } from './schedule';
   import { loadSettings, saveSettings, type Settings } from './settings';
-  import SettingsSheet from './settings-sheet.svelte';
+  import SettingsDialog from './settings-dialog.svelte';
   import { textRuns } from './text-runs';
 
   let {
@@ -22,7 +22,8 @@
     onclose,
     onplace,
     onremove,
-    onsave
+    onsave,
+    saving = false
   }: {
     title: string;
     doc: Doc | undefined;
@@ -32,6 +33,7 @@
     onplace?: ((anchor: Anchor, read: number) => Promise<boolean>) | undefined;
     onremove?: ((byKeyboard: boolean) => void) | undefined;
     onsave?: (() => void) | undefined;
+    saving?: boolean;
   } = $props();
 
   let settings = $state(loadSettings());
@@ -82,15 +84,31 @@
         (sum, section) =>
           sum + section.paragraphs.reduce((acc, text) => acc + text.length, 0),
         0
-      ) / 15
+      ) / 12
     )
   );
 
-  const lineDigits = $derived.by(() => {
+  let maxDigits = $state.raw<{ readonly doc: Doc; readonly digits: number }>();
+
+  const computedDigits = $derived.by(() => {
     let known = 0;
     for (const lines of rows.values()) known += lines.length;
     const maxLine = Math.max(known, estimatedLines, 1);
     return Math.min(5, Math.max(2, String(maxLine).length));
+  });
+
+  const lineDigits = $derived(
+    doc !== undefined && maxDigits?.doc === doc
+      ? Math.max(maxDigits.digits, computedDigits)
+      : computedDigits
+  );
+
+  $effect(() => {
+    if (doc === undefined) return;
+    const current = lineDigits;
+    if (maxDigits?.doc !== doc || current > maxDigits.digits) {
+      maxDigits = { doc, digits: current };
+    }
   });
 
   const firstEndingBelow = (y: number) => {
@@ -459,7 +477,9 @@
           <Trash2Icon />
         </Button>
       {:else if onsave !== undefined}
-        <Button variant="ghost" size="lg" onclick={onsave}>Save</Button>
+        <Button variant="ghost" size="lg" disabled={saving} onclick={onsave}
+          >{saving ? 'Saving…' : 'Save'}</Button
+        >
       {/if}
     </div>
     {#if progress !== undefined}
@@ -475,7 +495,7 @@
       >
     {/if}
     <div class="flex flex-1 items-center justify-end">
-      <SettingsSheet {settings} onchange={changeSettings} />
+      <SettingsDialog {settings} onchange={changeSettings} />
     </div>
   </header>
   <main bind:this={column} data-column>

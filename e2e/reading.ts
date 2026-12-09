@@ -3,7 +3,12 @@ import { expect, type Locator, type Page } from '@playwright/test';
 export const article = (page: Page) => page.locator('article:not([aria-busy])');
 export const paragraphs = (page: Page) => article(page).locator('p');
 export const rows = (page: Page) => article(page).locator('[data-depth]');
-export const IMPORT_CHOICES = ['Paste', 'Open link', 'Choose file'] as const;
+export const IMPORT_CHOICES = [
+  'Paste',
+  'Open link',
+  'Choose file',
+  'PDF, EPUB, TXT'
+] as const;
 
 export const cloudEnvConfigured = () =>
   Boolean(
@@ -156,3 +161,114 @@ export const expectTapTargets = async (locator: Locator) => {
     expect(box.height, `${box.name} height`).toBeGreaterThanOrEqual(44);
   }
 };
+
+export interface LayoutStabilityMetrics {
+  readonly cls: number;
+  readonly maxDeltaPx: number;
+  readonly observedSelectors: readonly string[];
+  readonly shifts: readonly {
+    readonly selector: string;
+    readonly delta: number;
+  }[];
+}
+
+export const installLayoutStabilityTracker = (
+  page: Page,
+  selectors: readonly string[]
+) =>
+  page.addInitScript((trackedSelectors: readonly string[]) => {
+    type RectSnapshot = {
+      readonly top: number;
+      readonly left: number;
+      readonly width: number;
+      readonly height: number;
+    };
+    const state = {
+      cls: 0,
+      maxDeltaPx: 0,
+      firstRects: {} as Record<string, RectSnapshot>,
+      shifts: [] as { selector: string; delta: number }[],
+      painted: false,
+      running: true
+    };
+    try {
+      const observer = new PerformanceObserver((list) => {
+        for (const entry of list.getEntries()) {
+          const shift = entry as PerformanceEntry & {
+            hadRecentInput?: boolean;
+            value?: number;
+          };
+          if (!shift.hadRecentInput) state.cls += shift.value ?? 0;
+        }
+      });
+      observer.observe({ type: 'layout-shift', buffered: true });
+    } catch {
+      // Layout shift API may not be available in WebKit; geometry tracking below still runs.
+    }
+    const sample = () => {
+      if (!state.painted) return;
+      for (const selector of trackedSelectors) {
+        const element = document.querySelector(selector);
+        if (element === null) continue;
+        if (getComputedStyle(element).visibility === 'hidden') continue;
+        const rect = element.getBoundingClientRect();
+        if (rect.width === 0 && rect.height === 0) continue;
+        const first = state.firstRects[selector];
+        if (first === undefined) {
+          state.firstRects[selector] = {
+            top: rect.top,
+            left: rect.left,
+            width: rect.width,
+            height: rect.height
+          };
+          continue;
+        }
+        const delta = Math.max(
+          Math.abs(rect.top - first.top),
+          Math.abs(rect.left - first.left),
+          Math.abs(rect.width - first.width),
+          Math.abs(rect.height - first.height)
+        );
+        if (delta > state.maxDeltaPx) state.maxDeltaPx = delta;
+        if (delta > 0.5) state.shifts.push({ selector, delta });
+      }
+    };
+    new MutationObserver(sample).observe(document, {
+      subtree: true,
+      childList: true,
+      attributes: true
+    });
+    const tick = () => {
+      state.painted = true;
+      sample();
+      if (state.running) requestAnimationFrame(tick);
+    };
+    requestAnimationFrame(tick);
+    document.addEventListener('DOMContentLoaded', sample);
+    window.addEventListener('load', sample);
+    (
+      window as unknown as {
+        __readLayoutStability: () => LayoutStabilityMetrics;
+      }
+    ).__readLayoutStability = () => {
+      sample();
+      state.running = false;
+      return {
+        cls: state.cls,
+        maxDeltaPx: state.maxDeltaPx,
+        observedSelectors: Object.keys(state.firstRects),
+        shifts: state.shifts
+      };
+    };
+  }, selectors);
+
+export const readLayoutStability = (
+  page: Page
+): Promise<LayoutStabilityMetrics> =>
+  page.evaluate(() =>
+    (
+      window as unknown as {
+        __readLayoutStability: () => LayoutStabilityMetrics;
+      }
+    ).__readLayoutStability()
+  );

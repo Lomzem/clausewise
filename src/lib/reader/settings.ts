@@ -92,5 +92,13 @@ export const saveSettings = (settings: Settings): void => {
   }
 };
 
+export const textSizeLabels: Readonly<Record<TextSize, string>> = {
+  base: '16 px',
+  lg: '18 px',
+  xl: '20 px',
+  '2xl': '24 px',
+  '3xl': '30 px'
+};
+
 export const stepSize = (size: TextSize, step: -1 | 1): TextSize =>
   textSizes[textSizes.indexOf(size) + step] ?? size;

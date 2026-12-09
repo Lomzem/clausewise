@@ -442,7 +442,9 @@ const holdApp = async (page: Page) => {
 };
 
 const tapBeforeStart = async (page: Page, name: string) => {
-  const box = await page.getByRole('button', { name }).boundingBox();
+  const box = await page
+    .getByRole('button', { name, exact: true })
+    .boundingBox();
   expect(box).not.toBeNull();
   await page.touchscreen.tap(box!.x + box!.width / 2, box!.y + box!.height / 2);
 };
@@ -483,7 +485,7 @@ test('Choose file tapped before the app starts still opens the picker', async ({
   const release = await holdApp(page);
   await page.goto('./', { waitUntil: 'commit' });
   const chooser = page.waitForEvent('filechooser');
-  await tapBeforeStart(page, 'Choose file');
+  await tapBeforeStart(page, 'Choose file PDF, EPUB, TXT');
   await (
     await chooser
   ).setFiles({
@@ -577,7 +579,7 @@ test('a later early tap wins over a file chosen before the app starts', async ({
   const release = await holdApp(page);
   await page.goto('./', { waitUntil: 'commit' });
   const chooser = page.waitForEvent('filechooser');
-  await tapBeforeStart(page, 'Choose file');
+  await tapBeforeStart(page, 'Choose file PDF, EPUB, TXT');
   await (
     await chooser
   ).setFiles({

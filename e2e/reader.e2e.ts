@@ -44,9 +44,10 @@ const VERY_LONG = [
   'Holmes said nothing, and the fire burned low. '.repeat(24_800),
   SHORT
 ].join('\n\n');
-const SHEET_TEXT = [
+const DIALOG_TEXT = [
   'Text settings',
   'Text size',
+  '18 px',
   'Line spacing',
   'Tight',
   'Normal',
@@ -856,7 +857,7 @@ for (const [orientation, size] of [
   });
 }
 
-test('in landscape, a tap on any settings control at the edge of the scrolled sheet applies it and keeps the sheet open', async ({
+test('in landscape, a tap on any settings control at the edge of the scrolled dialog applies it and keeps the dialog open', async ({
   page
 }) => {
   await page.setViewportSize({ width: 667, height: 320 });
@@ -906,7 +907,7 @@ test('in landscape, a tap on any settings control at the edge of the scrolled sh
   }
 });
 
-test('the settings sheet changes type live, keeps the reading place, and remembers the choices', async ({
+test('the settings dialog changes type live, keeps the reading place, and remembers the choices', async ({
   page
 }) => {
   await openText(page, 'chapter.txt', CHAPTER);
@@ -915,8 +916,11 @@ test('the settings sheet changes type live, keeps the reading place, and remembe
   await settled(page);
   await scrollIntoLongParagraph(page);
 
-  const sheet = await openSettings(page);
-  expect(await visibleLines(sheet)).toEqual(SHEET_TEXT);
+  const dialog = await openSettings(page);
+  await expect(dialog).toHaveAttribute('data-slot', 'dialog-content');
+  await expect(page.locator('[data-slot="sheet-content"]')).toHaveCount(0);
+  expect(await visibleLines(dialog)).toEqual(DIALOG_TEXT);
+  const sheet = dialog;
   await expectTapTargets(sheet.getByRole('button'));
   await expectTapTargets(sheet.locator('[data-slot="toggle-group-item"]'));
 
@@ -1100,7 +1104,9 @@ test('Reset appears once a setting changes, restores every default, and Undo bri
   expect(await visibleLines(sheet)).toEqual([
     'Text settings',
     'Reset',
-    ...SHEET_TEXT.slice(1)
+    'Text size',
+    '20 px',
+    ...DIALOG_TEXT.slice(3)
   ]);
   await expectVisibleTapTarget(reset);
   const reader = page.locator('[data-reader]');
@@ -1368,7 +1374,7 @@ for (const scheme of ['light', 'dark'] as const) {
         .evaluateAll((elements) =>
           elements.map((group) => {
             const surface = getComputedStyle(
-              group.closest('[data-slot="sheet-content"]')!
+              group.closest('[data-slot="dialog-content"]')!
             ).backgroundColor;
             const fill = (state: string) =>
               getComputedStyle(group.querySelector(`[data-state="${state}"]`)!)

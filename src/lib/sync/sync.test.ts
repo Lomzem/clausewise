@@ -227,6 +227,7 @@ class FakeCloudTransport implements SyncTransport {
 
   uploadPutCount = 0;
   downloadCount = 0;
+  fetchSnapshotCalls = 0;
   upsertEntryCalls = 0;
   upsertPlaceCalls = 0;
   closed = false;
@@ -247,6 +248,7 @@ class FakeCloudTransport implements SyncTransport {
       ) => Promise<void> | void)
     | undefined;
   private listeners = new Set<(snapshot: CloudSnapshot) => void>();
+  private errorListeners = new Set<(error: unknown) => void>();
 
   snapshot(): CloudSnapshot {
     return {
@@ -262,7 +264,12 @@ class FakeCloudTransport implements SyncTransport {
     for (const listener of this.listeners) listener(snap);
   }
 
+  emitError(error: unknown) {
+    for (const listener of this.errorListeners) listener(error);
+  }
+
   async fetchSnapshot(): Promise<CloudSnapshot> {
+    this.fetchSnapshotCalls += 1;
     if (this.failNextFetchSnapshot) {
       this.failNextFetchSnapshot = false;
       throw new Error('Simulated offline fetchSnapshot');
@@ -275,9 +282,16 @@ class FakeCloudTransport implements SyncTransport {
     return this.snapshot();
   }
 
-  subscribeSnapshot(onSnapshot: (snapshot: CloudSnapshot) => void): () => void {
+  subscribeSnapshot(
+    onSnapshot: (snapshot: CloudSnapshot) => void,
+    onError?: (error: unknown) => void
+  ): () => void {
     this.listeners.add(onSnapshot);
-    return () => this.listeners.delete(onSnapshot);
+    if (onError !== undefined) this.errorListeners.add(onError);
+    return () => {
+      this.listeners.delete(onSnapshot);
+      if (onError !== undefined) this.errorListeners.delete(onError);
+    };
   }
 
   async prepareUpload(args: {
@@ -1957,6 +1971,162 @@ describe('SyncSession end-to-end offline behavior', () => {
     await session.triggerFlush();
     expect(transport.uploadPutCount).toBe(6);
     expect(transport.downloadCount).toBe(0);
+
+    await session.stop();
+  });
+
+  test('never emits synced after ackOutbox failure, missing doc upload, or subscription error until sync cleanly recovers', async () => {
+    const key = 'text:status-guard' as DocKey;
+    const doc = makeDoc('Status Guard', 'Must stay in error until clean.');
+    const store = new InMemoryLocalStore();
+    store.entries.set(key, {
+      key,
+      id: 'id-status-guard',
+      title: 'Status Guard',
+      kind: 'text',
+      added: 1,
+      opened: 2
+    });
+    store.docs.set(key, doc);
+
+    const transport = new FakeCloudTransport();
+    const statuses: string[] = [];
+    const errors: unknown[] = [];
+    const session = new SyncSession({
+      userId: 'u1',
+      deviceId: 'd1',
+      transport,
+      store,
+      onStatusChange: (status) => statuses.push(status),
+      onError: (err) => errors.push(err)
+    });
+
+    // 1. ackOutbox failure during initial start must end on 'error', NOT 'synced'
+    store.failNextAckOutbox = true;
+    await session.start();
+    expect(errors).toHaveLength(1);
+    expect(statuses.at(-1)).toBe('error');
+    expect(statuses).not.toContain('synced');
+
+    // Recovery flush drains outbox cleanly and reaches 'synced'
+    await session.triggerFlush();
+    expect(store.outbox.size).toBe(0);
+    expect(statuses.at(-1)).toBe('synced');
+
+    // 2. Subscription error keeps status on 'error' even across a no-op flushRemotePlace
+    transport.emitError(new Error('WebSocket disconnected'));
+    expect(statuses.at(-1)).toBe('error');
+    session.noteRemotePlace(key, { index: 0, offset: 0 }, 0);
+    await session.flushRemotePlace();
+    // Outbox wrote a place update that flushed cleanly, or if same place was skipped,
+    // verify explicit error on missing doc upload never emits 'synced'.
+    await session.triggerFlush();
+    expect(statuses.at(-1)).toBe('synced');
+
+    // 3. Missing local doc during outbox upload reports 'error' and does not emit 'synced'
+    const missingKey = 'text:missing-doc' as DocKey;
+    const missingEnv = await encodeDocEnvelope(makeDoc('Missing'));
+    await store.writeSyncRecords({
+      outbox: [
+        {
+          opId: 'op-missing',
+          userId: 'u1',
+          seq: 99,
+          createdAt: 100,
+          payload: {
+            kind: 'upsertEntry',
+            key: missingKey,
+            generation: 'g-miss',
+            docHash: missingEnv.hash,
+            title: 'Missing',
+            entryKind: 'text',
+            added: 100,
+            opened: 100
+          }
+        }
+      ]
+    });
+    const beforeMissing = statuses.length;
+    await session.triggerFlush();
+    const afterMissing = statuses.slice(beforeMissing);
+    expect(afterMissing.at(-1)).toBe('error');
+    expect(afterMissing).not.toContain('synced');
+
+    await session.stop();
+  });
+
+  test('after subscribeSnapshot error, empty triggerFlush requires a real remote snapshot before emitting synced', async () => {
+    const store = new InMemoryLocalStore();
+    const transport = new FakeCloudTransport();
+    const statuses: string[] = [];
+
+    const session = new SyncSession({
+      userId: 'u1',
+      deviceId: 'd1',
+      transport,
+      store,
+      onStatusChange: (status) => statuses.push(status)
+    });
+
+    await session.start();
+    expect(statuses.at(-1)).toBe('synced');
+    expect(transport.fetchSnapshotCalls).toBe(1);
+
+    // Subscription error puts session into error state
+    transport.emitError(new Error('WebSocket disconnected'));
+    expect(statuses.at(-1)).toBe('error');
+
+    // Empty triggerFlush while fetchSnapshot fails must stay 'error' (never 'synced' with zero reads)
+    transport.failNextFetchSnapshot = true;
+    const beforeFailedFlush = statuses.length;
+    await session.triggerFlush();
+    const afterFailedFlush = statuses.slice(beforeFailedFlush);
+    expect(transport.fetchSnapshotCalls).toBe(2);
+    expect(afterFailedFlush.at(-1)).toBe('error');
+    expect(afterFailedFlush).not.toContain('synced');
+
+    // When fetchSnapshot succeeds, empty triggerFlush performs a real read and recovers to 'synced'
+    const beforeRecovery = statuses.length;
+    await session.triggerFlush();
+    const afterRecovery = statuses.slice(beforeRecovery);
+    expect(transport.fetchSnapshotCalls).toBe(3);
+    expect(afterRecovery.at(-1)).toBe('synced');
+
+    await session.stop();
+  });
+
+  test('triggerFlush({ forceSnapshot: true }) stays error when fetchSnapshot rejects and recovers when it succeeds', async () => {
+    const store = new InMemoryLocalStore();
+    const transport = new FakeCloudTransport();
+    const statuses: string[] = [];
+
+    const session = new SyncSession({
+      userId: 'u1',
+      deviceId: 'd1',
+      transport,
+      store,
+      onStatusChange: (status) => statuses.push(status)
+    });
+
+    await session.start();
+    expect(statuses.at(-1)).toBe('synced');
+    expect(transport.fetchSnapshotCalls).toBe(1);
+
+    // Forced snapshot retry fails -> stays 'error', never emits 'synced'
+    transport.failNextFetchSnapshot = true;
+    const beforeFail = statuses.length;
+    await session.triggerFlush({ forceSnapshot: true });
+    const afterFail = statuses.slice(beforeFail);
+    expect(transport.fetchSnapshotCalls).toBe(2);
+    expect(afterFail.at(-1)).toBe('error');
+    expect(afterFail).not.toContain('synced');
+
+    // Subsequent forced snapshot retry succeeds -> recovers to 'synced'
+    const beforeRecover = statuses.length;
+    await session.triggerFlush({ forceSnapshot: true });
+    const afterRecover = statuses.slice(beforeRecover);
+    expect(transport.fetchSnapshotCalls).toBe(3);
+    expect(afterRecover.at(-1)).toBe('synced');
 
     await session.stop();
   });

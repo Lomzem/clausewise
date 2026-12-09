@@ -6,16 +6,18 @@ import type { Anchor } from '#lib/reader/anchor.js';
 import {
   AccountService,
   type AccountDependencies,
-  type AccountStatus
+  type AccountStatus,
+  type SyncStatus
 } from './account-service';
 import { parseCloudConfig, type CloudConfig } from './auth';
 import type { SyncUser } from './types';
 
-export type { AccountStatus } from './account-service';
+export type { AccountStatus, SyncStatus } from './account-service';
 
 export class AccountController {
   readonly configured: boolean;
   status = $state<AccountStatus>('disabled');
+  syncStatus = $state<SyncStatus>('idle');
   user = $state<SyncUser | null>(null);
   error = $state<string | undefined>(undefined);
   busy = $state(false);
@@ -34,14 +36,31 @@ export class AccountController {
     this.configured = this.service.configured;
     this.unsubscribe = this.service.subscribe((snapshot) => {
       this.status = snapshot.status;
+      this.syncStatus = snapshot.syncStatus;
       this.user = snapshot.user;
       this.error = snapshot.error;
       this.busy = snapshot.busy;
+      if (typeof document !== 'undefined' && this.configured) {
+        document.documentElement.dataset.auth =
+          snapshot.status === 'disabled' ? 'signed-out' : snapshot.status;
+      }
     });
   }
 
   init(callbacks: { readonly onLibraryChanged: () => void }): Promise<void> {
     return this.service.init(callbacks);
+  }
+
+  retrySync(): Promise<void> {
+    return this.service.retrySync();
+  }
+
+  handleOffline(): void {
+    this.service.handleOffline();
+  }
+
+  handleOnline(): void {
+    this.service.handleOnline();
   }
 
   signIn(provider: 'google' | 'github', basePath: string): Promise<void> {
