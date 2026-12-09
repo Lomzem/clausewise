@@ -61,7 +61,7 @@ const saved = (page: Page, title: string) =>
     exact: true
   });
 
-const sheet = (page: Page) =>
+const settingsDialog = (page: Page) =>
   page.getByRole('dialog', { name: 'Text settings' });
 
 const copy = (page: Page, text: string) =>
@@ -241,9 +241,13 @@ const routes: { readonly [T in Task]: Route } = {
     run: async (user) => {
       const { page } = user;
       await user.tap(button(page, 'Text settings'));
-      await user.tap(sheet(page).getByRole('button', { name: 'Reset' }));
-      await user.tap(sheet(page).getByRole('button', { name: 'Close' }));
-      await expect(sheet(page)).toHaveCount(0);
+      await user.tap(
+        settingsDialog(page).getByRole('button', { name: 'Reset' })
+      );
+      await user.tap(
+        settingsDialog(page).getByRole('button', { name: 'Close' })
+      );
+      await expect(settingsDialog(page)).toHaveCount(0);
       const reader = page.locator('[data-reader]');
       for (const [name, value] of Object.entries({
         'data-size': 'lg',
@@ -284,7 +288,7 @@ const routes: { readonly [T in Task]: Route } = {
   'choose a file and read': {
     setup: (page) => page.goto('./'),
     run: async (user) => {
-      await user.chooseFile(button(user.page, 'Choose file'), {
+      await user.chooseFile(button(user.page, 'Choose file PDF, EPUB, TXT'), {
         name: 'rain.txt',
         mimeType: 'text/plain',
         buffer: Buffer.from(FIRST)
@@ -297,10 +301,12 @@ const routes: { readonly [T in Task]: Route } = {
     run: async (user) => {
       await user.tap(button(user.page, 'Text settings'));
       await user.tap(
-        sheet(user.page).getByRole('button', { name: 'Larger text' })
+        settingsDialog(user.page).getByRole('button', { name: 'Larger text' })
       );
-      await user.tap(sheet(user.page).getByRole('button', { name: 'Close' }));
-      await expect(sheet(user.page)).toHaveCount(0);
+      await user.tap(
+        settingsDialog(user.page).getByRole('button', { name: 'Close' })
+      );
+      await expect(settingsDialog(user.page)).toHaveCount(0);
       await expect(user.page.locator('[data-reader]')).toHaveAttribute(
         'data-size',
         'xl'

@@ -1,7 +1,12 @@
 import { ConvexClient } from 'convex/browser';
 import { api } from '../../../convex/_generated/api.js';
 import { MAX_COMPRESSED_DOC_BYTES } from './envelope';
-import type { CloudSnapshot, SyncTransport, SyncUser } from './types';
+import {
+  AccountNotAllowedError,
+  type CloudSnapshot,
+  type SyncTransport,
+  type SyncUser
+} from './types';
 
 export interface ConvexTransportOptions {
   readonly convexUrl: string;
@@ -48,7 +53,7 @@ export const createConvexTransport = async (
   const viewer = await client.query(api.auth.viewer, {});
   if (viewer === null) {
     await client.close();
-    throw new Error('Account is not allowed.');
+    throw new AccountNotAllowedError();
   }
 
   const transport: SyncTransport = {

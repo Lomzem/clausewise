@@ -12,8 +12,8 @@
 
 <div
   bind:this={ref}
-  data-slot="sheet-header"
-  class={cn('flex flex-col gap-0.5 p-4', className)}
+  data-slot="dialog-header"
+  class={cn('flex flex-col gap-2', className)}
   {...restProps}
 >
   {@render children?.()}

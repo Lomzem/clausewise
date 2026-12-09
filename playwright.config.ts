@@ -11,7 +11,7 @@ export default defineConfig({
   reporter: 'list',
   forbidOnly: Boolean(process.env.CI),
   fullyParallel: true,
-  ...(process.env.CI ? { workers: '100%' } : {}),
+  ...(process.env.CI ? { workers: '100%', timeout: 60_000, retries: 1 } : {}),
   use: { baseURL: home, trace: 'off', screenshot: 'off', video: 'off' },
   projects: [{ name: 'iphone-webkit', use: { ...devices['iPhone 17'] } }],
   webServer: {

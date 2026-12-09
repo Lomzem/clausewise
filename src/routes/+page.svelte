@@ -1,5 +1,10 @@
 <script lang="ts">
   import ChevronRightIcon from '@lucide/svelte/icons/chevron-right';
+  import ClipboardPasteIcon from '@lucide/svelte/icons/clipboard-paste';
+  import FileIcon from '@lucide/svelte/icons/file';
+  import FileTextIcon from '@lucide/svelte/icons/file-text';
+  import FileUpIcon from '@lucide/svelte/icons/file-up';
+  import LinkIcon from '@lucide/svelte/icons/link';
   import XIcon from '@lucide/svelte/icons/x';
   import type { Effect } from 'effect';
   import { onMount, tick } from 'svelte';
@@ -9,8 +14,8 @@
   import { page } from '$app/state';
   import { Button } from '#lib/components/ui/button/index.js';
   import { Checkbox } from '#lib/components/ui/checkbox/index.js';
+  import * as Dialog from '#lib/components/ui/dialog/index.js';
   import { Input } from '#lib/components/ui/input/index.js';
-  import * as Sheet from '#lib/components/ui/sheet/index.js';
   import { Textarea } from '#lib/components/ui/textarea/index.js';
   import {
     clearClosedCheckpoint,
@@ -40,6 +45,14 @@
   import { parseLink } from '#lib/import/link.js';
   import { pastedSource } from '#lib/import/paste.js';
   import {
+    loadLibraryIndex,
+    optimisticRemove,
+    optimisticRestore,
+    optimisticUpdateRead,
+    optimisticUpsert,
+    saveLibraryIndex
+  } from '#lib/library/index-cache.js';
+  import {
     docKey,
     earlierKeys,
     sourceKey,
@@ -59,7 +72,7 @@
   import { readPercent, type Anchor } from '#lib/reader/anchor.js';
   import { warmLayout } from '#lib/reader/layouter.js';
   import Reader from '#lib/reader/reader.svelte';
-  import AccountSheet from '#lib/sync/account-sheet.svelte';
+  import AccountDialog from '#lib/sync/account-dialog.svelte';
   import { AccountController } from '#lib/sync/account.svelte.js';
 
   type Entry = 'choose' | 'text' | 'link';
@@ -84,17 +97,55 @@
   const ACCEPTED_FILES =
     '.pdf,application/pdf,.epub,application/epub+zip,.txt,text/plain';
 
-  let entry = $state<Entry>('choose');
+  const isBrowser = typeof window !== 'undefined';
+  const initialDrafts = isBrowser
+    ? loadDrafts()
+    : { text: '', link: '', active: undefined };
+  const initialHandoff = isBrowser ? loadHandoff() : undefined;
+  const earlyInit = isBrowser ? window.clausewiseEarly : undefined;
+  const hasHashInit = isBrowser && sourceFromHash(location.hash) !== undefined;
+  const shouldRestoreForm =
+    isBrowser &&
+    earlyInit?.choice === undefined &&
+    earlyInit?.resume !== true &&
+    !hasHashInit;
+  const initialForm: FormDrafts =
+    shouldRestoreForm && initialHandoff !== undefined
+      ? stageHandoff(
+          {
+            text: initialDrafts.text,
+            link: initialDrafts.link,
+            staged: undefined
+          },
+          initialHandoff
+        )
+      : {
+          text: initialDrafts.text,
+          link: initialDrafts.link,
+          staged: undefined
+        };
+  const initialEntry: Entry = !isBrowser
+    ? 'choose'
+    : earlyInit?.choice === 'link'
+      ? 'link'
+      : shouldRestoreForm && initialHandoff !== undefined
+        ? initialHandoff.kind
+        : shouldRestoreForm && initialDrafts.active !== undefined
+          ? initialDrafts.active
+          : 'choose';
+
+  let entry = $state<Entry>(initialEntry);
   let view = $state<View>({ kind: 'form' });
-  let listed = $state<readonly Listing[]>([]);
+  let listed = $state<readonly Listing[]>(isBrowser ? loadLibraryIndex() : []);
   let listLoaded = $state(false);
   let listFailed = $state(false);
+  let savingRetry = $state(false);
   let confirmRemoveAll = $state(false);
   let confirmRemoveCount = $state(0);
   const opened = $derived(view.kind === 'reading' ? view.saved : undefined);
-  let text = $state('');
-  let link = $state('');
-  let stagedHandoff = $state<StagedHandoff | undefined>(undefined);
+  let text = $state(initialForm.text);
+  let link = $state(initialForm.link);
+  let stagedHandoff = $state<StagedHandoff | undefined>(initialForm.staged);
   let fileInput = $state<HTMLInputElement | null>(null);
   let textArea = $state<HTMLTextAreaElement | null>(null);
   let linkInput = $state<HTMLInputElement | null>(null);
@@ -110,6 +161,9 @@
   let selectButton = $state<HTMLButtonElement | null>(null);
   let channel: LibraryChannel | undefined;
   let activeHandoff: PendingHandoff | undefined;
+  let latestRead: { readonly key: DocKey; readonly read: number } | undefined;
+  let pendingRestore: Promise<void> | undefined;
+  let removeEpoch = 0;
   const account = new AccountController();
 
   const notifyLibrary = () => channel?.notify();
@@ -143,9 +197,11 @@
     const found = await fromLibrary((library) => library.list);
     if (found.ok) {
       listed = found.value;
+      saveLibraryIndex(found.value);
       listLoaded = true;
       listFailed = false;
     } else if (!listLoaded) {
+      listed = [];
       listFailed = true;
     }
     if (listed.length === 0) {
@@ -205,6 +261,8 @@
   };
 
   const read = (doc: Doc, saved: Saved | undefined, retrySave?: () => void) => {
+    savingRetry = false;
+    latestRead = undefined;
     view = { kind: 'reading', doc, saved, retrySave };
     if (saved === undefined) forgetCheckpoint();
     else
@@ -224,6 +282,11 @@
     }
   };
 
+  const cacheEntry = (saved: Listing) => {
+    listed = optimisticUpsert(listed, saved);
+    saveLibraryIndex(listed);
+  };
+
   const open = async (
     source: Source,
     cleared: () => void = () => {},
@@ -238,6 +301,7 @@
     if (current !== attempt) return;
     if (existing !== undefined) {
       cleared();
+      cacheEntry(existing.entry);
       notifyLibrary();
       return read(existing.doc, existing);
     }
@@ -264,6 +328,7 @@
     if (current !== attempt) return;
     if (kept.ok) {
       cleared();
+      cacheEntry(kept.value.entry);
       notifyLibrary();
       account.flushAfterLocalWrite();
       return read(kept.value.doc, kept.value);
@@ -272,12 +337,14 @@
     const retry = async () => {
       if (retrying || current !== attempt) return;
       retrying = true;
+      savingRetry = true;
       try {
         const again = await keep();
         if (current !== attempt) return;
         if (!again.ok) return unsaved(() => void retry());
         cleared();
         toast.dismiss(UNSAVED);
+        cacheEntry(again.value.entry);
         notifyLibrary();
         account.flushAfterLocalWrite();
         if (view.kind === 'reading') {
@@ -290,6 +357,7 @@
         }
       } finally {
         retrying = false;
+        if (current === attempt) savingRetry = false;
       }
     };
     read(doc, undefined, () => void retry());
@@ -364,6 +432,7 @@
     );
     if (current !== attempt) return;
     if (existing.ok && existing.value !== undefined) {
+      cacheEntry(existing.value.entry);
       notifyLibrary();
       return read(existing.value.doc, existing.value);
     }
@@ -372,24 +441,32 @@
   };
 
   const resume = async () => {
-    const last = readCheckpoint();
-    if (last === undefined) return;
-    const current = ++attempt;
-    view = { kind: 'importing', title: '' };
-    const existing = await fromLibrary((library) =>
-      library.openSaved(last.key, Date.now())
-    );
-    if (current !== attempt) return;
-    if (existing.ok && existing.value?.entry.id === last.id) {
-      notifyLibrary();
-      return read(existing.value.doc, {
-        ...existing.value,
-        entry: { ...existing.value.entry, read: last.read },
-        place: last.place
-      });
+    try {
+      const last = readCheckpoint();
+      if (last === undefined) return;
+      const current = ++attempt;
+      view = { kind: 'importing', title: '' };
+      const existing = await fromLibrary((library) =>
+        library.openSaved(last.key, Date.now())
+      );
+      if (current !== attempt) return;
+      if (existing.ok && existing.value?.entry.id === last.id) {
+        const resumedEntry = { ...existing.value.entry, read: last.read };
+        cacheEntry(resumedEntry);
+        notifyLibrary();
+        read(existing.value.doc, {
+          ...existing.value,
+          entry: resumedEntry,
+          place: last.place
+        });
+        return;
+      }
+      if (existing.ok) forgetCheckpoint();
+      view = { kind: 'form' };
+    } finally {
+      await tick();
+      delete document.documentElement.dataset.resuming;
     }
-    if (existing.ok) forgetCheckpoint();
-    view = { kind: 'form' };
   };
 
   const close = (settled?: Promise<void>) => {
@@ -400,6 +477,7 @@
       activeHandoff !== undefined
         ? activeHandoff
         : undefined;
+    savingRetry = false;
     attempt++;
     account.flushRemotePlace();
     const finish = () => {
@@ -408,6 +486,13 @@
       if (view.kind === 'form') toast.dismiss(UNSAVED);
       void refreshList();
     };
+    if (closing !== undefined) {
+      const nextRead =
+        latestRead?.key === closing.key ? latestRead.read : closing.read;
+      listed = optimisticUpdateRead(listed, closing, nextRead, !listLoaded);
+      saveLibraryIndex(listed);
+    }
+    latestRead = undefined;
     if (closingHandoff !== undefined) {
       stageHandoffInForm(closingHandoff);
       activeHandoff = undefined;
@@ -433,7 +518,10 @@
     let warned = false;
     const save = async (place: Anchor, read: number): Promise<boolean> => {
       latest = { place, read };
-      if (reader === attempt) checkpoint(saved, place, read);
+      if (reader === attempt) {
+        latestRead = { key, read };
+        checkpoint(saved, place, read);
+      }
       const written = await fromLibrary((library) =>
         library.savePlace(key, id, place, read)
       );
@@ -441,6 +529,8 @@
         if (warned && reader === attempt) toast.dismiss(UNSAVED);
         warned = false;
         if (written.value) {
+          listed = optimisticUpdateRead(listed, saved.entry, read, !listLoaded);
+          saveLibraryIndex(listed);
           notifyLibrary();
           account.noteRemotePlace(key, place, read);
         }
@@ -509,24 +599,41 @@
   };
 
   const undo = async (removed: readonly Removed[], byKeyboard: boolean) => {
-    const syncWrite = await account.prepareRestore(removed);
-    const restored = await fromLibrary((library) =>
-      library.restore(removed, syncWrite)
-    );
-    if (!restored.ok)
-      return offerRestore(
-        toast.error,
-        UNRESTORABLE,
-        'Retry',
-        removed,
-        byKeyboard
+    const { entries, addedIds } = optimisticRestore(listed, removed);
+    listed = entries;
+    saveLibraryIndex(listed);
+    const previousRestore = pendingRestore;
+    const startedRemoveEpoch = removeEpoch;
+    let finishRestore!: () => void;
+    const currentRestore = new Promise<void>((resolve) => {
+      finishRestore = resolve;
+    });
+    pendingRestore = currentRestore;
+    try {
+      await previousRestore;
+      const syncWrite = await account.prepareRestore(removed);
+      const restored = await fromLibrary((library) =>
+        library.restore(removed, syncWrite)
       );
-    if (restored.value > 0) {
-      notifyLibrary();
-      account.flushAfterLocalWrite();
+      if (!restored.ok) {
+        listed = optimisticRemove(listed, addedIds);
+        saveLibraryIndex(listed);
+        if (removeEpoch === startedRemoveEpoch) void refreshList();
+        offerRestore(toast.error, UNRESTORABLE, 'Retry', removed, byKeyboard);
+        return;
+      }
+      if (restored.value > 0) {
+        notifyLibrary();
+        account.flushAfterLocalWrite();
+      }
+      if (removeEpoch === startedRemoveEpoch) {
+        await refreshList();
+        if (byKeyboard) await focusHome(removed[0]?.saved.entry.key);
+      }
+    } finally {
+      finishRestore();
+      if (pendingRestore === currentRestore) pendingRestore = undefined;
     }
-    await refreshList();
-    if (byKeyboard) await focusHome(removed[0]?.saved.entry.key);
   };
 
   const removedMessage = (removed: readonly Removed[]) =>
@@ -535,8 +642,11 @@
       : `Removed ${String(removed.length)}`;
 
   const remove = async (leaving: readonly Listing[], byKeyboard: boolean) => {
-    const keys = new Set(leaving.map(({ key }) => key));
-    listed = listed.filter((other) => !keys.has(other.key));
+    removeEpoch += 1;
+    const waitForRestore = pendingRestore;
+    const ids = new Set(leaving.map(({ id }) => id));
+    listed = optimisticRemove(listed, ids);
+    saveLibraryIndex(listed);
     editing = false;
     confirmRemoveAll = false;
     chosen = [];
@@ -544,6 +654,7 @@
     forgetCheckpoint();
     toast.dismiss(UNSAVED);
     view = { kind: 'form' };
+    if (waitForRestore !== undefined) await waitForRestore;
     const syncWrite = account.prepareRemove();
     const removed = await fromLibrary((library) =>
       library.remove(leaving, syncWrite)
@@ -628,25 +739,15 @@
     const early = window.clausewiseEarly;
     early?.stop();
     clearClosedCheckpoint();
-    const savedDrafts = loadDrafts();
-    text = savedDrafts.text;
-    link = savedDrafts.link;
-    const pendingHandoff = loadHandoff();
-    const hasHash = sourceFromHash(location.hash) !== undefined;
     const hasFile = (fileInput?.files?.length ?? 0) > 0;
-    if (early?.choice === 'link') entry = 'link';
+    const resuming = early?.resume === true && early.choice === undefined;
     if (early?.choice === 'paste') void pasteFrom(early.pasted);
-    if (early?.resume === true && early.choice === undefined) void resume();
-    if (
-      early?.choice === undefined &&
-      early?.resume !== true &&
-      !hasHash &&
-      !hasFile
-    ) {
-      if (pendingHandoff !== undefined) stageHandoffInForm(pendingHandoff);
-      else if (savedDrafts.active !== undefined) entry = savedDrafts.active;
+    if (resuming) void resume();
+    else delete document.documentElement.dataset.resuming;
+    if (hasFile && (early?.choice === undefined || early.choice === 'file')) {
+      applyDrafts(unstageHandoff(currentDrafts()));
+      entry = 'choose';
     }
-    delete document.documentElement.dataset.resuming;
     void refreshList();
     if (typeof requestIdleCallback === 'function')
       requestIdleCallback(warmLayout);
@@ -662,20 +763,32 @@
     const onVisibility = () => {
       if (document.visibilityState === 'visible') {
         void refreshList();
-        account.flushAfterLocalWrite();
+        if (
+          account.syncStatus === 'offline' ||
+          account.syncStatus === 'error'
+        ) {
+          void account.retrySync();
+        } else {
+          account.flushAfterLocalWrite();
+        }
       } else if (document.visibilityState === 'hidden') {
         account.flushRemotePlace();
       }
     };
     const onOnline = () => {
-      account.flushAfterLocalWrite();
+      account.handleOnline();
+    };
+    const onOffline = () => {
+      account.handleOffline();
     };
     addEventListener('hashchange', openHandoff);
     addEventListener('online', onOnline);
+    addEventListener('offline', onOffline);
     document.addEventListener('visibilitychange', onVisibility);
     return () => {
       removeEventListener('hashchange', openHandoff);
       removeEventListener('online', onOnline);
+      removeEventListener('offline', onOffline);
       document.removeEventListener('visibilitychange', onVisibility);
       channel?.close();
       channel = undefined;
@@ -691,7 +804,7 @@
 {#if view.kind === 'form'}
   <main class="mx-auto flex min-h-svh max-w-prose flex-col gap-4 p-6">
     {#if !editingNow}
-      <AccountSheet {account} />
+      <AccountDialog {account} />
       <div class="flex flex-col gap-2">
         <input
           bind:this={fileInput}
@@ -707,15 +820,25 @@
           size="lg"
           data-choice="paste"
           aria-expanded={entry === 'text'}
-          onclick={() => void pasteFrom(readClipboard())}>Paste</Button
+          onclick={() => void pasteFrom(readClipboard())}
         >
+          <span class="flex w-full items-center gap-2.5">
+            <ClipboardPasteIcon class="shrink-0 text-muted-foreground" />
+            <span>Paste</span>
+          </span>
+        </Button>
         <Button
           variant="outline"
           size="lg"
           data-choice="link"
           aria-expanded={entry === 'link'}
-          onclick={() => choose('link')}>Open link</Button
+          onclick={() => choose('link')}
         >
+          <span class="flex w-full items-center gap-2.5">
+            <LinkIcon class="shrink-0 text-muted-foreground" />
+            <span>Open link</span>
+          </span>
+        </Button>
         <Button
           variant="outline"
           size="lg"
@@ -723,8 +846,16 @@
           onclick={() => {
             attempt++;
             fileInput?.click();
-          }}>Choose file</Button
+          }}
         >
+          <span class="flex w-full items-center gap-2.5">
+            <FileUpIcon class="shrink-0 text-muted-foreground" />
+            <span class="flex flex-1 items-center justify-between gap-2">
+              <span>Choose file</span>
+              <span class="text-xs text-muted-foreground">PDF, EPUB, TXT</span>
+            </span>
+          </span>
+        </Button>
       </div>
 
       {#if entry === 'text'}
@@ -834,14 +965,18 @@
       {/if}
     {/if}
 
+    {#if listFailed}
+      <section class="flex items-center justify-between gap-2 border-t pt-2">
+        <p role="alert" class="text-destructive">{UNLOADABLE}</p>
+        <Button variant="outline" size="lg" onclick={() => void refreshList()}
+          >Retry</Button
+        >
+      </section>
+    {/if}
+
     {#if listed.length > 0}
       <section class="flex flex-col gap-2 border-t pt-2">
-        <div
-          class={[
-            'flex items-center gap-2',
-            editingNow ? 'justify-between' : 'justify-end'
-          ]}
-        >
+        <div class="flex items-center justify-between gap-2">
           {#if editingNow}
             <Button
               bind:ref={selectButton}
@@ -873,6 +1008,11 @@
               >
             </div>
           {:else}
+            <h2 class="ps-2.5 text-sm font-medium">
+              Library <span class="text-muted-foreground tabular-nums"
+                >{listed.length}</span
+              >
+            </h2>
             <Button
               bind:ref={editButton}
               variant="ghost"
@@ -902,16 +1042,24 @@
                     ? undefined
                     : `${listing.key}-read`}
                   onclick={() => reopen(listing)}
-                  ><span
-                    class="line-clamp-2 w-full text-start leading-tight wrap-break-word whitespace-normal"
+                >
+                  {#if listing.kind === 'link'}
+                    <LinkIcon class="shrink-0 text-muted-foreground" />
+                  {:else if listing.kind === 'file'}
+                    <FileIcon class="shrink-0 text-muted-foreground" />
+                  {:else}
+                    <FileTextIcon class="shrink-0 text-muted-foreground" />
+                  {/if}
+                  <span
+                    class="line-clamp-2 w-full text-start leading-tight font-medium wrap-break-word whitespace-normal"
                     >{listing.title}</span
                   >{#if listing.read !== undefined}<span
                       id="{listing.key}-read"
                       aria-hidden="true"
-                      class="text-muted-foreground"
+                      class="shrink-0 text-muted-foreground tabular-nums"
                       >{percent(listing.read)}</span
                     >{/if}<ChevronRightIcon
-                    class="text-muted-foreground"
+                    class="shrink-0 text-muted-foreground"
                   /></Button
                 >
               {/if}
@@ -919,21 +1067,19 @@
           {/each}
         </ul>
       </section>
-    {:else if listFailed}
-      <section class="flex items-center justify-between gap-2 border-t pt-2">
-        <p role="alert" class="text-destructive">{UNLOADABLE}</p>
-        <Button variant="outline" size="lg" onclick={() => void refreshList()}
-          >Retry</Button
-        >
-      </section>
     {/if}
   </main>
-  <Sheet.Root bind:open={confirmRemoveAll}>
-    <Sheet.Content side="bottom" showCloseButton={false}>
-      <Sheet.Header>
-        <Sheet.Title>Remove all {confirmRemoveCount}?</Sheet.Title>
-      </Sheet.Header>
-      <Sheet.Footer>
+  <Dialog.Root bind:open={confirmRemoveAll}>
+    <Dialog.Content showCloseButton={false}>
+      <Dialog.Header>
+        <Dialog.Title>Remove all {confirmRemoveCount}?</Dialog.Title>
+      </Dialog.Header>
+      <Dialog.Footer>
+        <Dialog.Close>
+          {#snippet child({ props })}
+            <Button {...props} variant="outline" size="lg">Cancel</Button>
+          {/snippet}
+        </Dialog.Close>
         <Button
           variant="destructive"
           size="lg"
@@ -942,14 +1088,9 @@
             void remove(picked, event.detail === 0);
           }}>Remove all</Button
         >
-        <Sheet.Close>
-          {#snippet child({ props })}
-            <Button {...props} variant="outline" size="lg">Cancel</Button>
-          {/snippet}
-        </Sheet.Close>
-      </Sheet.Footer>
-    </Sheet.Content>
-  </Sheet.Root>
+      </Dialog.Footer>
+    </Dialog.Content>
+  </Dialog.Root>
 {:else}
   {#key attempt}
     <Reader
@@ -964,6 +1105,7 @@
       onsave={view.kind === 'reading' && view.saved === undefined
         ? view.retrySave
         : undefined}
+      saving={savingRetry}
     />
   {/key}
 {/if}

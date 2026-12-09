@@ -9,10 +9,12 @@ import {
   expectVisibleTapTarget,
   firstVisibleCharacter,
   homeChoices,
+  installLayoutStabilityTracker,
   laidOut,
   nextFrames,
   openText,
   paragraphs,
+  readLayoutStability,
   scrollToMiddle,
   settled,
   shot
@@ -252,6 +254,7 @@ test('an imported document is listed after a reload and opens from the list', as
   await expect(saved(page, 'rain')).toBeVisible();
   expect(await visibleLines(page)).toEqual([
     ...(await homeChoices(page)),
+    'Library 1',
     'Edit',
     'rain'
   ]);
@@ -275,6 +278,7 @@ test('the list puts the most recently opened document first', async ({
   await expect(library(page)).toHaveText(['rain', 'fire', 'letter']);
   expect(await visibleLines(page)).toEqual([
     ...(await homeChoices(page)),
+    'Library 3',
     'Edit',
     'rain',
     'fire',
@@ -548,6 +552,7 @@ test('a remove that fails keeps the document and says so', async ({ page }) => {
   await animationsDone(page);
   expect(await visibleLines(page)).toEqual([
     ...(await homeChoices(page)),
+    'Library 1',
     'Edit',
     'rain',
     "This couldn't be removed."
@@ -875,7 +880,7 @@ test('long titles wrap so two documents that differ only at the end look differe
     const [rowBox, titleBox, chevronBox] = await Promise.all([
       row.boundingBox(),
       title.boundingBox(),
-      row.locator('svg').boundingBox()
+      row.locator('svg').last().boundingBox()
     ]);
     expect(titleBox!.height).toBeGreaterThan(20);
     expect(chevronBox!.x + chevronBox!.width).toBeLessThanOrEqual(
@@ -1611,6 +1616,11 @@ test('Remove all asks for confirmation, Cancel keeps the library, and confirming
 
   const dialog = page.getByRole('dialog', { name: 'Remove all 3?' });
   await expect(dialog).toBeVisible();
+  await expect(dialog).toHaveAttribute('data-slot', 'dialog-content');
+  await expect(page.locator('[data-slot="sheet-content"]')).toHaveCount(0);
+  await page.evaluate(() =>
+    Promise.all(document.getAnimations().map((animation) => animation.finished))
+  );
   await expectTapTargets(dialog.getByRole('button'));
   await dialog.getByRole('button', { name: 'Cancel', exact: true }).click();
   await expect(dialog).toHaveCount(0);
@@ -1626,4 +1636,53 @@ test('Remove all asks for confirmation, Cancel keeps the library, and confirming
   await expect(page.getByText('Removed 3')).toBeVisible();
   await undo.click();
   await expect(library(page)).toHaveCount(3);
+});
+
+test('reloading the library or an active draft has zero layout shift', async ({
+  page
+}) => {
+  const trackedSelectors = [
+    '[data-choice="paste"]',
+    '[data-choice="link"]',
+    '[data-choice="file"]',
+    'main section h2',
+    'main ul li:first-child'
+  ];
+  await saveNotes(page);
+  await installLayoutStabilityTracker(page, trackedSelectors);
+
+  await page.reload();
+  await expect(library(page)).toHaveCount(3);
+  await page.waitForLoadState('networkidle');
+  await nextFrames(page);
+  const libraryStability = await readLayoutStability(page);
+  expect(libraryStability.cls).toBe(0);
+  expect(
+    libraryStability.maxDeltaPx,
+    `library reload shifts: ${JSON.stringify(libraryStability.shifts)}`
+  ).toBeLessThanOrEqual(0.5);
+  expect(libraryStability.observedSelectors).toEqual(
+    expect.arrayContaining(trackedSelectors)
+  );
+
+  await page.getByRole('button', { name: 'Paste' }).click();
+  await page
+    .getByRole('textbox', { name: 'Text' })
+    .fill('Saved draft before reload.');
+  await page.reload();
+  await expect(page.getByRole('textbox', { name: 'Text' })).toHaveValue(
+    'Saved draft before reload.'
+  );
+  await expect(library(page)).toHaveCount(3);
+  await page.waitForLoadState('networkidle');
+  await nextFrames(page);
+  const draftStability = await readLayoutStability(page);
+  expect(draftStability.cls).toBe(0);
+  expect(
+    draftStability.maxDeltaPx,
+    `draft reload shifts: ${JSON.stringify(draftStability.shifts)}`
+  ).toBeLessThanOrEqual(0.5);
+  expect(draftStability.observedSelectors).toEqual(
+    expect.arrayContaining(trackedSelectors)
+  );
 });

@@ -28,6 +28,13 @@
     <meta name="apple-mobile-web-app-capable" content="yes" />
     <meta name="apple-mobile-web-app-title" content="clausewise" />
     <meta name="apple-mobile-web-app-status-bar-style" content="default" />
+    <style>
+      [data-resuming] main,
+      [data-auth='signed-in'] [data-auth-state='signed-out'],
+      [data-auth='loading'] [data-auth-state='signed-out'] {
+        visibility: hidden;
+      }
+    </style>
     <script>
       (() => {
         const early = { choice: undefined, pasted: undefined, resume: false };
@@ -49,6 +56,39 @@
         addEventListener('click', take, true);
         early.stop = () => removeEventListener('click', take, true);
         window.clausewiseEarly = early;
+        let hasCookie = false;
+        try {
+          const raw = localStorage.getItem('clausewise_cookie');
+          const parsed = raw === null ? null : JSON.parse(raw);
+          const now = Date.now();
+          hasCookie =
+            typeof parsed === 'object' &&
+            parsed !== null &&
+            Object.entries(parsed).some(([name, entry]) => {
+              if (
+                !name.includes('session_token') ||
+                typeof entry !== 'object' ||
+                entry === null ||
+                typeof entry.value !== 'string' ||
+                entry.value.trim() === ''
+              ) {
+                return false;
+              }
+              if (entry.expires === undefined || entry.expires === null)
+                return true;
+              const exp = Date.parse(entry.expires);
+              return !Number.isNaN(exp) && exp >= now;
+            });
+        } catch {}
+        try {
+          const ott = new URLSearchParams(location.search).get('ott');
+          const hasOtt = ott !== null && ott.trim() !== '';
+          document.documentElement.dataset.auth = hasCookie
+            ? 'signed-in'
+            : hasOtt
+              ? 'loading'
+              : 'signed-out';
+        } catch {}
         try {
           const reading = sessionStorage.getItem('clausewise:reading');
           const checkpoint = reading === null ? null : JSON.parse(reading);

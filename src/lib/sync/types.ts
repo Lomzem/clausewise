@@ -268,6 +268,13 @@ export interface SyncTransport {
   readonly close: () => Promise<void>;
 }
 
+export class AccountNotAllowedError extends Error {
+  override readonly name = 'AccountNotAllowedError';
+  constructor(message = 'Account is not allowed.') {
+    super(message);
+  }
+}
+
 export interface SyncUser {
   readonly userId: string;
   readonly email: string;
